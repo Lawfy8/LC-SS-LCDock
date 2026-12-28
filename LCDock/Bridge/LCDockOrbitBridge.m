@@ -197,12 +197,26 @@ NSString * _Nullable LCDockOrbitDisplayName(NSDictionary *task) {
 
 void LCDockOrbitLog(NSString *message) {
     NSLog(@"%@", message);
+    @try {
+        NSString *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+        if (docs.length) {
+            NSString *path = [docs stringByAppendingPathComponent:@"LCDock.log"];
+            if (![NSFileManager.defaultManager fileExistsAtPath:path])
+                [NSFileManager.defaultManager createFileAtPath:path contents:nil attributes:nil];
+            NSFileHandle *handle = [NSFileHandle fileHandleForWritingAtPath:path];
+            [handle seekToEndOfFile];
+            NSString *line = [NSString stringWithFormat:@"%@ %@\n", NSDate.date, message ?: @""];
+            [handle writeData:[line dataUsingEncoding:NSUTF8StringEncoding]];
+            [handle closeFile];
+        }
+    } @catch (__unused NSException *exception) {
+    }
     Class logClass = NSClassFromString(@"LCOrbitLog");
     SEL selector = NSSelectorFromString(@"appendEvent:details:kind:");
     if (!logClass || ![logClass respondsToSelector:selector]) return;
     @try {
         ((void (*)(id, SEL, NSString *, id, NSString *))objc_msgSend)(
-            (id)logClass, selector, message, nil, @"dock");
+            (id)logClass, selector, message, nil, @"runtime");
     } @catch (__unused NSException *exception) {
     }
 }

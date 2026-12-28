@@ -620,19 +620,27 @@ final class LCDPController: NSObject, ObservableObject {
     private func refreshSettingsEntry() {
         guard started, let scene = activeScene else { return }
         ensureEntryWindow()
-        // The entry belongs to LiveContainer's own Settings tab only.
-        let visible = isSettingsTabSelected()
         guard let entryWindow, let entryHost else { return }
+        guard let window = hostWindow else {
+            if lastEntryVisible != false { lastEntryVisible = false; entryWindow.isHidden = true }
+            return
+        }
+        // Prefer the actual visible Multitasking row as the anchor. This works
+        // even when LC's SwiftUI uses a custom floating tab bar that is not a
+        // UITabBarController/UITabBar, which defeated the old detector.
+        let row = findSettingsRow(containing: ["多任务", "Multitasking", "多工"])
+        let visible = (row != nil) || isSettingsTabSelected()
         if lastEntryVisible != visible {
             lastEntryVisible = visible
             entryWindow.isHidden = !visible
+            LCDockOrbitLog("[LCDock] settings entry visible=\(visible) rowFound=\(row != nil)")
         }
-        guard visible, let window = hostWindow else { return }
+        guard visible else { return }
         let bounds = window.bounds
         let width = max(200, bounds.width - 32)
         let size = CGSize(width: width, height: 52)
         var y: CGFloat
-        if let row = findSettingsRow(containing: ["多任务", "Multitasking", "多工"]) {
+        if let row {
             // Sit directly under the Multitasking row (covering its footer),
             // matching the native inset-grouped settings card geometry.
             y = row.maxY + 10
