@@ -1,0 +1,59 @@
+name: LCDock full dylib
+
+on:
+  push:
+    branches: [feat/lcdock-only]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lcdock-full-dylib
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select Xcode 27.2
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: '27.2'
+      - name: Build full LCDock.dylib
+        shell: bash
+        run: |
+          set -euo pipefail
+          sh LCDock/Build/build-full.sh dist/LCDock.dylib
+      - name: Ad-hoc sign and verify
+        shell: bash
+        run: |
+          set -euo pipefail
+          codesign --force --sign - --timestamp=none dist/LCDock.dylib
+          codesign --verify --verbose=2 dist/LCDock.dylib
+
+          ARCHS="$(xcrun lipo -archs dist/LCDock.dylib)"
+          if [[ "$ARCHS" != "arm64" ]]; then
+            echo "::error::Expected lipo archs 'arm64', got '$ARCHS'"
+            exit 1
+          fi
+
+          OTOOL_D="$(xcrun otool -D dist/LCDock.dylib)"
+          if [[ "$OTOOL_D" != *"@rpath/LCDock.dylib"* ]]; then
+            echo "::error::otool -D output is missing @rpath/LCDock.dylib"
+            exit 1
+          fi
+
+          NM_SYMBOLS="$(xcrun nm -gU dist/LCDock.dylib)"
+          if [[ "$NM_SYMBOLS" == *"LCFloatingMenuRegisterWithOrbit"* ]]; then
+            echo "::error::LCFloatingMenuRegisterWithOrbit must not be present in the full dylib"
+            exit 1
+          fi
+      - name: Upload full LCDock.dylib
+        uses: actions/upload-artifact@v4
+        with:
+          name: LCDock-full-dylib
+          path: dist/LCDock.dylib
+          if-no-files-found: error
