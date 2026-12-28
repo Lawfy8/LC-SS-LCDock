@@ -12,11 +12,13 @@
 
 - (void)orbitDidStartWithContext:(LCOrbitContext *)context {
     self.context = context;
-    // The full Dock UI layer will be attached here in the next integration
-    // stage. Keep activation idempotent and let FloatingMenu own the actual
-    // adaptive switcher when the user has not explicitly enabled Dock.
-    NSLog(@"[LCDock] Orbit module started; multitask managed=%d",
-          [LCDockMultitaskAdapter isDockMultitaskManaged]);
+    NSError *enableError = nil;
+    BOOL enabled = [LCDockMultitaskAdapter enableDockMultitask:&enableError];
+    NSLog(@"[LCDock] Orbit module started; enable=%d managed=%d error=%@",
+          enabled, [LCDockMultitaskAdapter isDockMultitaskManaged],
+          enableError.localizedDescription);
+    // Stage 2 attaches the Seal-style surface to this runtime. At this point
+    // the real LCF adaptive task switcher owns task windows and switching.
 }
 
 - (void)orbitWillStop {
