@@ -9069,5 +9069,7 @@ static UIView *FMDockCard(UIStackView *rows) {
 void LCFloatingMenuRegisterWithOrbit(LCOrbitCore *core) {
     FMInstallOrientationHooks();
     [core registerModule:[LCFloatingMenuModule new]];
+    extern void LCDockModuleRegisterWithOrbit(LCOrbitCore *core);
+    LCDockModuleRegisterWithOrbit(core);
     [LCOrbitHostSettings installWithOpenSettings:^(UIWindowScene *scene) { [[FMManager shared] openSettingsInScene:scene]; }];
 }
