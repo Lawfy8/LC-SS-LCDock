@@ -2,6 +2,18 @@
 #import "LCOrbitCore.h"
 #import "LCOrbitMultitask.h"
 #import "LCDockMultitaskAdapter.h"
+#import "LCDockSettingsPanel.h"
+
+@interface LCDockPassThroughView : UIView
+@property (nonatomic, weak) UIView *surface;
+@end
+@implementation LCDockPassThroughView
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+    if (!self.surface || self.surface.hidden) return nil;
+    CGPoint local = [self convertPoint:point toView:self.surface];
+    return [self.surface pointInside:local withEvent:event] ? self.surface : nil;
+}
+@end
 
 @interface LCDockModule : NSObject <LCOrbitModule>
 @property (nonatomic, strong, nullable) LCOrbitContext *context;
@@ -9,6 +21,7 @@
 @property (nonatomic, strong, nullable) UIView *surface;
 @property (nonatomic, strong, nullable) NSArray<NSDictionary *> *tasks;
 @property (nonatomic, strong, nullable) NSTimer *timer;
+@property (nonatomic, strong, nullable) UIButton *settingsEntry;
 @property (nonatomic) BOOL expanded;
 @end
 
@@ -41,6 +54,8 @@
     self.timer = nil;
     self.dockWindow.hidden = YES;
     self.dockWindow = nil;
+    [self.settingsEntry removeFromSuperview];
+    self.settingsEntry = nil;
     self.surface = nil;
     self.context = nil;
 }
@@ -64,6 +79,9 @@
     window.windowLevel = UIWindowLevelAlert + 1;
     window.backgroundColor = UIColor.clearColor;
     UIViewController *root = [UIViewController new];
+    LCDockPassThroughView *passView = [LCDockPassThroughView new];
+    passView.backgroundColor = UIColor.clearColor;
+    root.view = passView;
     root.view.backgroundColor = UIColor.clearColor;
     window.rootViewController = root;
     UIView *surface = [UIView new];
@@ -80,6 +98,7 @@
     UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(toggle)];
     [surface addGestureRecognizer:tap];
     self.surface = surface;
+    passView.surface = surface;
     self.dockWindow = window;
     window.hidden = NO;
     [self refresh];
@@ -96,6 +115,7 @@
 
 - (void)refresh {
     if (!self.dockWindow || !self.surface) return;
+    [self updateSettingsEntry];
     NSArray<NSDictionary *> *tasks = [LCDockMultitaskAdapter dockTaskSnapshots];
     self.tasks = tasks;
     if (tasks.count == 0 && !self.expanded) {
@@ -189,6 +209,74 @@
         dot.backgroundColor = [task[@"active"] boolValue] ? [UIColor colorWithRed:0.22 green:0.92 blue:0.52 alpha:1] : [UIColor colorWithWhite:1 alpha:0.7];
         [button addSubview:dot];
     }
+}
+
+- (CGRect)multitaskRowRectInView:(UIView *)view window:(UIWindow *)window depth:(NSInteger)depth {
+    if (depth > 24 || !view || view.hidden || view.alpha < 0.03) return CGRectNull;
+    NSString *text = nil;
+    if ([view isKindOfClass:UILabel.class]) text = ((UILabel *)view).text;
+    if (text.length == 0) text = view.accessibilityLabel;
+    if ([text isEqualToString:@"多任务"] || [text isEqualToString:@"Multitasking"]) {
+        CGRect rect = [view convertRect:view.bounds toView:window];
+        if (rect.size.width > 0 && rect.size.height > 0) return rect;
+    }
+    NSArray *elements = view.accessibilityElements;
+    if ([elements isKindOfClass:NSArray.class]) {
+        for (id element in elements) {
+            if (![element respondsToSelector:@selector(accessibilityLabel)]) continue;
+            NSString *label = [element accessibilityLabel];
+            if (![label isKindOfClass:NSString.class]) continue;
+            if (![label isEqualToString:@"多任务"] && ![label isEqualToString:@"Multitasking"]) continue;
+            if ([element respondsToSelector:@selector(accessibilityFrame)]) {
+                CGRect screenRect = [element accessibilityFrame];
+                CGRect rect = [window convertRect:screenRect fromWindow:nil];
+                if (rect.size.width > 0 && rect.size.height > 0) return rect;
+            }
+        }
+    }
+    for (UIView *sub in view.subviews) {
+        CGRect rect = [self multitaskRowRectInView:sub window:window depth:depth + 1];
+        if (!CGRectIsNull(rect)) return rect;
+    }
+    return CGRectNull;
+}
+
+- (void)updateSettingsEntry {
+    UIWindow *host = nil;
+    for (UIWindow *candidate in self.dockWindow.windowScene.windows) {
+        if (!candidate.hidden && candidate.windowLevel == UIWindowLevelNormal && candidate.rootViewController) { host = candidate; break; }
+    }
+    if (!host) { self.settingsEntry.hidden = YES; return; }
+    CGRect row = [self multitaskRowRectInView:host.rootViewController.view window:host depth:0];
+    if (CGRectIsNull(row) || CGRectGetMaxY(row) < 0 || CGRectGetMinY(row) > CGRectGetHeight(host.bounds)) {
+        self.settingsEntry.hidden = YES; return;
+    }
+    if (!self.settingsEntry) {
+        UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
+        button.backgroundColor = UIColor.secondarySystemGroupedBackgroundColor;
+        button.layer.cornerRadius = 16;
+        button.layer.cornerCurve = kCACornerCurveContinuous;
+        [button setTitle:@"Dock 与星点        ›" forState:UIControlStateNormal];
+        [button setTitleColor:UIColor.labelColor forState:UIControlStateNormal];
+        button.titleLabel.font = [UIFont systemFontOfSize:17 weight:UIFontWeightMedium];
+        button.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
+        button.contentEdgeInsets = UIEdgeInsetsMake(0, 16, 0, 16);
+        [button addTarget:self action:@selector(openDockSettings) forControlEvents:UIControlEventTouchUpInside];
+        [host addSubview:button];
+        self.settingsEntry = button;
+    }
+    self.settingsEntry.hidden = NO;
+    CGFloat y = CGRectGetMaxY(row) + 8;
+    self.settingsEntry.frame = CGRectMake(16, y, CGRectGetWidth(host.bounds) - 32, 52);
+}
+
+- (void)openDockSettings {
+    UIViewController *top = self.dockWindow.rootViewController;
+    while (top.presentedViewController) top = top.presentedViewController;
+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:[LCDockSettingsPanel new]];
+    nav.modalPresentationStyle = UIModalPresentationPageSheet;
+    if (@available(iOS 15.0, *)) nav.sheetPresentationController.detents = @[[UISheetPresentationControllerDetent largeDetent]];
+    [top presentViewController:nav animated:YES completion:nil];
 }
 
 - (void)goHome {
