@@ -110,8 +110,9 @@
     BOOL lightGlass = [NSUserDefaults.standardUserDefaults boolForKey:@"box.dock.liquidGlass"];
     self.surface.backgroundColor = lightGlass ? [UIColor colorWithWhite:0.92 alpha:0.26]
                                               : [UIColor colorWithWhite:0.12 alpha:0.48];
-    CGFloat width = self.expanded ? MAX(96, MIN(screen.width - 32, (tasks.count + 1) * 56.0 + 24)) : 84;
-    CGFloat height = self.expanded ? 70 : 34;
+    BOOL side = [edge isEqualToString:@"left"] || [edge isEqualToString:@"right"];
+    CGFloat width = self.expanded ? (side ? 68 : MAX(96, MIN(screen.width - 32, (tasks.count + 1) * 56.0 + 24))) : 84;
+    CGFloat height = self.expanded ? (side ? MIN(screen.height - 80, (tasks.count + 1) * 56.0 + 24) : 70) : (side ? 72 : 34);
     CGFloat safeBottom = self.dockWindow.safeAreaInsets.bottom;
     if ([edge isEqualToString:@"left"]) {
         self.surface.frame = CGRectMake(8, (screen.height-height)/2, width, height);
@@ -158,7 +159,7 @@
         return;
     }
     UIButton *home = [UIButton buttonWithType:UIButtonTypeCustom];
-    home.frame = CGRectMake(12, 9, 48, 52);
+    home.frame = side ? CGRectMake(10, 12, 48, 52) : CGRectMake(12, 9, 48, 52);
     home.backgroundColor = [UIColor colorWithWhite:1 alpha:0.16];
     home.layer.cornerRadius = 12;
     [home setTitle:@"⌂" forState:UIControlStateNormal];
@@ -168,7 +169,8 @@
     for (NSUInteger i = 0; i < tasks.count; i++) {
         NSDictionary *task = tasks[i];
         UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
-        button.frame = CGRectMake(12 + (i + 1) * 56.0, 9, 48, 52);
+        button.frame = side ? CGRectMake(10, 12 + (i + 1) * 56.0, 48, 52)
+                            : CGRectMake(12 + (i + 1) * 56.0, 9, 48, 52);
         button.backgroundColor = [UIColor colorWithWhite:1 alpha:0.20];
         button.layer.cornerRadius = 12;
         button.titleLabel.font = [UIFont systemFontOfSize:18 weight:UIFontWeightSemibold];
