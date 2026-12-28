@@ -629,7 +629,12 @@ final class LCDPController: NSObject, ObservableObject {
         // even when LC's SwiftUI uses a custom floating tab bar that is not a
         // UITabBarController/UITabBar, which defeated the old detector.
         let row = findSettingsRow(containing: ["多任务", "Multitasking", "多工"])
-        let visible = (row != nil) || isSettingsTabSelected()
+        // Diagnostic-safe visibility: once the host controller is running,
+        // always expose the entry. When the Multitasking row is found it sits
+        // directly underneath it; otherwise it falls back to the bottom.
+        // This avoids a completely invisible plugin when LC changes its
+        // private SwiftUI view hierarchy.
+        let visible = true
         if lastEntryVisible != visible {
             lastEntryVisible = visible
             entryWindow.isHidden = !visible

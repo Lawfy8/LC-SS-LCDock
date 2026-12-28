@@ -178,7 +178,7 @@ final class LCDPPreferences: ObservableObject {
            let stored = LCDPStarVisibility(rawValue: raw) {
             self.starVisibility = stored
         } else {
-            self.starVisibility = .smart
+            self.starVisibility = .always
         }
 
         self.hideInLandscape = store.bool(forKey: Keys.hideLandscape)
@@ -194,7 +194,7 @@ final class LCDPPreferences: ObservableObject {
         appearance = .liquidGlass
         edge = .bottom
         fraction = 0.5
-        starVisibility = .smart
+        starVisibility = .always
         hideInLandscape = false
         rotateWideVideo = true
         breathing = true
