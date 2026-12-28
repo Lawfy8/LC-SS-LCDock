@@ -5,24 +5,160 @@
 
 @interface LCDockModule : NSObject <LCOrbitModule>
 @property (nonatomic, strong, nullable) LCOrbitContext *context;
+@property (nonatomic, strong, nullable) UIWindow *dockWindow;
+@property (nonatomic, strong, nullable) UIView *surface;
+@property (nonatomic, strong, nullable) NSArray<NSDictionary *> *tasks;
+@property (nonatomic, strong, nullable) NSTimer *timer;
+@property (nonatomic) BOOL expanded;
 @end
 
 @implementation LCDockModule
 - (NSString *)moduleIdentifier { return @"LCDock"; }
 
+- (BOOL)isHost {
+    Class host = NSClassFromString(@"LCOrbitHost");
+    SEL sel = NSSelectorFromString(@"isHostUI");
+    if (host && [host respondsToSelector:sel]) {
+        return ((BOOL (*)(id, SEL))[host methodForSelector:sel])(host, sel);
+    }
+    return [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.kdt.livecontainer"];
+}
+
 - (void)orbitDidStartWithContext:(LCOrbitContext *)context {
     self.context = context;
-    NSError *enableError = nil;
-    BOOL enabled = [LCDockMultitaskAdapter enableDockMultitask:&enableError];
-    NSLog(@"[LCDock] Orbit module started; enable=%d managed=%d error=%@",
-          enabled, [LCDockMultitaskAdapter isDockMultitaskManaged],
-          enableError.localizedDescription);
-    // Stage 2 attaches the Seal-style surface to this runtime. At this point
-    // the real LCF adaptive task switcher owns task windows and switching.
+    if (![self isHost]) return;
+    NSError *error = nil;
+    BOOL enabled = [LCDockMultitaskAdapter enableDockMultitask:&error];
+    NSLog(@"[LCDock] started enable=%d managed=%d error=%@", enabled,
+          [LCDockMultitaskAdapter isDockMultitaskManaged], error.localizedDescription);
+    [self installOverlay];
+    self.timer = [NSTimer scheduledTimerWithTimeInterval:0.35 target:self
+        selector:@selector(refresh) userInfo:nil repeats:YES];
 }
 
 - (void)orbitWillStop {
+    [self.timer invalidate];
+    self.timer = nil;
+    self.dockWindow.hidden = YES;
+    self.dockWindow = nil;
+    self.surface = nil;
     self.context = nil;
+}
+
+- (UIWindowScene *)activeScene {
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if ([scene isKindOfClass:UIWindowScene.class] &&
+            scene.activationState == UISceneActivationStateForegroundActive) return (UIWindowScene *)scene;
+    }
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if ([scene isKindOfClass:UIWindowScene.class]) return (UIWindowScene *)scene;
+    }
+    return nil;
+}
+
+- (void)installOverlay {
+    UIWindowScene *scene = [self activeScene];
+    if (!scene) { dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4*NSEC_PER_SEC)),
+        dispatch_get_main_queue(), ^{ if (self.context) [self installOverlay]; }); return; }
+    UIWindow *window = [[UIWindow alloc] initWithWindowScene:scene];
+    window.windowLevel = UIWindowLevelAlert + 1;
+    window.backgroundColor = UIColor.clearColor;
+    UIViewController *root = [UIViewController new];
+    root.view.backgroundColor = UIColor.clearColor;
+    window.rootViewController = root;
+    UIView *surface = [UIView new];
+    surface.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.16];
+    surface.layer.cornerRadius = 28;
+    surface.layer.cornerCurve = kCACornerCurveContinuous;
+    surface.layer.borderWidth = 1;
+    surface.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.45].CGColor;
+    surface.layer.shadowColor = UIColor.blackColor.CGColor;
+    surface.layer.shadowOpacity = 0.28;
+    surface.layer.shadowRadius = 12;
+    surface.layer.shadowOffset = CGSizeMake(0, 5);
+    [root.view addSubview:surface];
+    UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(toggle)];
+    [surface addGestureRecognizer:tap];
+    self.surface = surface;
+    self.dockWindow = window;
+    window.hidden = NO;
+    [self refresh];
+}
+
+- (void)toggle {
+    if (self.tasks.count == 0 && !self.expanded) {
+        self.expanded = YES;
+    } else {
+        self.expanded = !self.expanded;
+    }
+    [self refresh];
+}
+
+- (void)refresh {
+    if (!self.dockWindow || !self.surface) return;
+    NSArray<NSDictionary *> *tasks = [LCDockMultitaskAdapter dockTaskSnapshots];
+    self.tasks = tasks;
+    if (tasks.count == 0 && !self.expanded) {
+        self.dockWindow.hidden = YES;
+        return;
+    }
+    self.dockWindow.hidden = NO;
+    [self.surface.subviews makeObjectsPerformSelector:@selector(removeFromSuperview)];
+    UIWindowScene *scene = self.dockWindow.windowScene;
+    CGSize screen = scene.screen.bounds.size;
+    CGFloat width = self.expanded ? MAX(96, MIN(screen.width - 32, tasks.count * 56.0 + 24)) : 84;
+    CGFloat height = self.expanded ? 70 : 34;
+    CGFloat safeBottom = self.dockWindow.safeAreaInsets.bottom;
+    self.surface.frame = CGRectMake((screen.width-width)/2, screen.height-safeBottom-height-18, width, height);
+    if (!self.expanded) {
+        UILabel *star = [UILabel new];
+        star.text = @"✦";
+        star.font = [UIFont systemFontOfSize:19 weight:UIFontWeightSemibold];
+        star.textColor = UIColor.whiteColor;
+        star.textAlignment = NSTextAlignmentCenter;
+        star.frame = self.surface.bounds;
+        [self.surface addSubview:star];
+        return;
+    }
+    if (tasks.count == 0) {
+        UILabel *empty = [UILabel new];
+        empty.text = @"暂无任务";
+        empty.font = [UIFont systemFontOfSize:12 weight:UIFontWeightMedium];
+        empty.textColor = [UIColor colorWithWhite:1 alpha:0.85];
+        empty.textAlignment = NSTextAlignmentCenter;
+        empty.frame = self.surface.bounds;
+        [self.surface addSubview:empty];
+        return;
+    }
+    for (NSUInteger i = 0; i < tasks.count; i++) {
+        NSDictionary *task = tasks[i];
+        UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
+        button.frame = CGRectMake(12 + i * 56.0, 9, 48, 52);
+        button.backgroundColor = [UIColor colorWithWhite:1 alpha:0.20];
+        button.layer.cornerRadius = 12;
+        button.titleLabel.font = [UIFont systemFontOfSize:18 weight:UIFontWeightSemibold];
+        NSString *title = task[@"title"];
+        [button setTitle:(title.length ? [title substringToIndex:1] : @"?") forState:UIControlStateNormal];
+        [button setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+        button.tag = (NSInteger)i;
+        [button addTarget:self action:@selector(tapTask:) forControlEvents:UIControlEventTouchUpInside];
+        [self.surface addSubview:button];
+        UIView *dot = [UIView new];
+        dot.frame = CGRectMake(22, 57, 5, 5);
+        dot.layer.cornerRadius = 2.5;
+        dot.backgroundColor = [task[@"active"] boolValue] ? [UIColor colorWithRed:0.22 green:0.92 blue:0.52 alpha:1] : [UIColor colorWithWhite:1 alpha:0.7];
+        [button addSubview:dot];
+    }
+}
+
+- (void)tapTask:(UIButton *)sender {
+    if (sender.tag < 0 || sender.tag >= (NSInteger)self.tasks.count) return;
+    NSDictionary *task = self.tasks[sender.tag];
+    NSError *error = nil;
+    BOOL ok = [LCDockMultitaskAdapter activateDockTask:task error:&error];
+    NSLog(@"[LCDock] activate %@ ok=%d error=%@", task[@"title"], ok, error.localizedDescription);
+    self.expanded = NO;
+    [self refresh];
 }
 @end
 
