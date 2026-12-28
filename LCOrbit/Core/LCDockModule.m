@@ -201,6 +201,21 @@
             [LCDockMultitaskAdapter closeDockTask:task error:&error];
             [weakSelf refresh];
         }]];
+    [menu addAction:[UIAlertAction actionWithTitle:@"Dock 位置：左/底/右循环" style:UIAlertActionStyleDefault
+        handler:^(UIAlertAction *action) {
+            NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+            NSString *edge = [defaults stringForKey:@"box.dock.edge"] ?: @"bottom";
+            NSString *next = [edge isEqualToString:@"bottom"] ? @"left" :
+                ([edge isEqualToString:@"left"] ? @"right" : @"bottom");
+            [defaults setObject:next forKey:@"box.dock.edge"];
+            [weakSelf refresh];
+        }]];
+    [menu addAction:[UIAlertAction actionWithTitle:@"切换 Dock 玻璃/磨砂外观" style:UIAlertActionStyleDefault
+        handler:^(UIAlertAction *action) {
+            NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+            [defaults setBool:![defaults boolForKey:@"box.dock.liquidGlass"] forKey:@"box.dock.liquidGlass"];
+            [weakSelf refresh];
+        }]];
     [menu addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
     UIViewController *host = self.dockWindow.rootViewController;
     if (UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad) {
