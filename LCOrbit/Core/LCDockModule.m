@@ -106,10 +106,20 @@
     [self.surface.subviews makeObjectsPerformSelector:@selector(removeFromSuperview)];
     UIWindowScene *scene = self.dockWindow.windowScene;
     CGSize screen = scene.screen.bounds.size;
+    NSString *edge = [NSUserDefaults.standardUserDefaults stringForKey:@"box.dock.edge"] ?: @"bottom";
+    BOOL lightGlass = [NSUserDefaults.standardUserDefaults boolForKey:@"box.dock.liquidGlass"];
+    self.surface.backgroundColor = lightGlass ? [UIColor colorWithWhite:0.92 alpha:0.26]
+                                              : [UIColor colorWithWhite:0.12 alpha:0.48];
     CGFloat width = self.expanded ? MAX(96, MIN(screen.width - 32, (tasks.count + 1) * 56.0 + 24)) : 84;
     CGFloat height = self.expanded ? 70 : 34;
     CGFloat safeBottom = self.dockWindow.safeAreaInsets.bottom;
-    self.surface.frame = CGRectMake((screen.width-width)/2, screen.height-safeBottom-height-18, width, height);
+    if ([edge isEqualToString:@"left"]) {
+        self.surface.frame = CGRectMake(8, (screen.height-height)/2, width, height);
+    } else if ([edge isEqualToString:@"right"]) {
+        self.surface.frame = CGRectMake(screen.width-width-8, (screen.height-height)/2, width, height);
+    } else {
+        self.surface.frame = CGRectMake((screen.width-width)/2, screen.height-safeBottom-height-18, width, height);
+    }
     if (!self.expanded) {
         UILabel *star = [UILabel new];
         star.text = @"✦";
