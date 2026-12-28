@@ -128,6 +128,23 @@
         star.textAlignment = NSTextAlignmentCenter;
         star.frame = self.surface.bounds;
         [self.surface addSubview:star];
+        if ([NSUserDefaults.standardUserDefaults boolForKey:@"box.dock.breathing"]) {
+            CABasicAnimation *scale = [CABasicAnimation animationWithKeyPath:@"transform.scale"];
+            scale.fromValue = @0.94;
+            scale.toValue = @1.07;
+            scale.duration = 1.9;
+            scale.autoreverses = YES;
+            scale.repeatCount = HUGE_VALF;
+            scale.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+            [star.layer addAnimation:scale forKey:@"lcdock.breath.scale"];
+            CABasicAnimation *glow = [CABasicAnimation animationWithKeyPath:@"opacity"];
+            glow.fromValue = @0.72;
+            glow.toValue = @1.0;
+            glow.duration = 1.9;
+            glow.autoreverses = YES;
+            glow.repeatCount = HUGE_VALF;
+            [star.layer addAnimation:glow forKey:@"lcdock.breath.glow"];
+        }
         return;
     }
     if (tasks.count == 0) {
