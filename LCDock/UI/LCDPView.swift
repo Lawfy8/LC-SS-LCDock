@@ -91,7 +91,7 @@ struct LCDPCollapsedView: View {
 
     private var vertical: Bool { settings.edge.isSide }
     private var canAnimate: Bool {
-        settings.breathing && !lowPower && !reduceMotion && !controller.isVideoActive
+        settings.breathing && !lowPower && !reduceMotion
     }
 
     var body: some View {

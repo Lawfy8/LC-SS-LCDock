@@ -18,7 +18,6 @@ final class LCDPController: NSObject, ObservableObject {
     @Published var currentUUID: String?
     @Published var launchingUUID: String?
     @Published var stoppingUUID: String?
-    @Published var isVideoActive: Bool = false { didSet { updateVisibility() } }
     @Published var isDockHidden: Bool = false
 
     private let settings = LCDPPreferences.shared
@@ -35,19 +34,21 @@ final class LCDPController: NSObject, ObservableObject {
     private var timer: Timer?
     private var started = false
     private var settingsPresented = false
-    private var lastRunningUUIDs: Set<String> = []
-    private var launchStartedAt: Date?
-    private var revealedWhileHidden = false
-    private var edgeRecognizers: [UIScreenEdgePanGestureRecognizer] = []
-    private weak var gestureWindow: UIWindow?
 
-    private struct RunningSnapshot {
-        let uuid: String
-        let name: String
-        let info: NSObject?
-        let view: UIView?
+    /// The real LCOrbit bridge passes loosely typed NSDictionary handles.
+    private typealias OrbitTask = [AnyHashable: Any]
+
+    private struct RunningEntry {
+        let snapshot: LCDPRunningTask
+        let handle: OrbitTask
     }
-    private var snapshots: [String: RunningSnapshot] = [:]
+
+    private var runningEntriesByUUID: [String: RunningEntry] = [:]
+    private var runningEntriesByToken: [String: RunningEntry] = [:]
+    private var lastRunningTokens: Set<String> = []
+    private var iconCache: [String: UIImage] = [:]
+    private var launchStartedAt: Date?
+    private let launchTimeout: TimeInterval = 30
 
     private override init() { super.init() }
 
@@ -56,11 +57,30 @@ final class LCDPController: NSObject, ObservableObject {
     func start() {
         guard !started else { return }
         started = true
-        LCDockNSLog("[LCDock] plugin started in host")
+        if Thread.isMainThread {
+            ensureOrbitEnabled()
+        } else {
+            DispatchQueue.main.async { [weak self] in self?.ensureOrbitEnabled() }
+        }
+        LCDockOrbitLog("[LCDock] plugin started through Orbit bridge")
         timer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
             self?.tick()
         }
         if let timer { RunLoop.main.add(timer, forMode: .common) }
+        NotificationCenter.default.publisher(for: LCDockOrbitConfigChangedNotification)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.syncFromRuntime() }
+            .store(in: &cancellables)
+        NotificationCenter.default.publisher(for: LCDockOrbitLaunchFailedNotification)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                guard let self else { return }
+                self.launchingUUID = nil
+                self.launchStartedAt = nil
+                LCDockOrbitLog("[LCDock] Orbit reported a launch failure")
+                self.syncFromRuntime()
+            }
+            .store(in: &cancellables)
         settings.objectWillChange
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
@@ -77,109 +97,85 @@ final class LCDPController: NSObject, ObservableObject {
         timer?.invalidate()
         timer = nil
         cancellables.removeAll()
-        if let window = gestureWindow { edgeRecognizers.forEach { window.removeGestureRecognizer($0) } }
-        edgeRecognizers.removeAll()
-        gestureWindow = nil
         dockWindow?.isHidden = true
         dismissWindow?.isHidden = true
         entryWindow?.isHidden = true
         dockWindow = nil; dismissWindow = nil; entryWindow = nil
         host = nil; entryHost = nil
+        launchingUUID = nil
+        stoppingUUID = nil
+        launchStartedAt = nil
+    }
+
+    private func ensureOrbitEnabled() {
+        guard LCDockOrbitHost() else { return }
+        var error: NSError?
+        if !LCDockOrbitEnsureEnabled(&error) {
+            LCDockOrbitLog("[LCDock] Orbit enable failed: \(error?.localizedDescription ?? "unknown error")")
+        }
     }
 
     private func tick() {
         syncFromRuntime()
-        pollGuestMedia()
         refreshSettingsEntry()
     }
 
-    // MARK: - Runtime reflection
+    // MARK: - Orbit task model
 
-    private func managerClass() -> AnyClass? {
-        if let cls = LCDockFindClassContaining("MultitaskDockManager") { return cls }
-        for name in ["LiveContainerSwiftUI.MultitaskDockManager",
-                     "_TtC20LiveContainerSwiftUI20MultitaskDockManager"] {
-            if let cls = NSClassFromString(name) { return cls }
+    private func orbitHandle<K: Hashable>(from task: [K: Any]) -> OrbitTask {
+        var handle: OrbitTask = [:]
+        for (key, value) in task {
+            handle[AnyHashable(key)] = value
         }
-        return nil
+        return handle
     }
 
-    private func managerObject() -> AnyObject? {
-        if let shared = LCDockDockManagerShared() { return shared as AnyObject }
-        guard let cls = managerClass() else { return nil }
-        let sel = Selector(("shared"))
-        guard (cls as AnyObject).responds(to: sel) else { return nil }
-        return (cls as AnyObject).perform(sel)?.takeUnretainedValue() as AnyObject?
+    private func displayName(for snapshot: LCDPRunningTask, handle: OrbitTask) -> String {
+        if let name = LCDockOrbitDisplayName(handle), !name.isEmpty { return name }
+        if !snapshot.title.isEmpty { return snapshot.title }
+        if !snapshot.path.isEmpty { return (snapshot.path as NSString).lastPathComponent }
+        return "App"
     }
 
-    private func extractArray(_ value: Any, depth: Int = 0) -> [AnyObject]? {
-        if let array = value as? [AnyObject] { return array }
-        if let array = value as? NSArray { return array.map { $0 as AnyObject } }
-        guard depth < 4 else { return nil }
-        let mirror = Mirror(reflecting: value)
-        for child in mirror.children {
-            if let found = extractArray(child.value, depth: depth + 1) { return found }
-        }
-        return nil
+    private func metadataDiffers(_ record: LCDPRecentRecord, snapshot: LCDPRunningTask,
+                                 name: String, bundleId: String) -> Bool {
+        if record.name != name { return true }
+        if !bundleId.isEmpty && record.bundleId != bundleId { return true }
+        if !snapshot.identity.isEmpty && record.identity != snapshot.identity { return true }
+        if !snapshot.folder.isEmpty && record.folder != snapshot.folder { return true }
+        if !snapshot.path.isEmpty && record.path != snapshot.path { return true }
+        if !snapshot.folder.isEmpty && record.relativePath != snapshot.folder { return true }
+        return false
     }
 
-    private func child(_ object: Any, label: String) -> Any? {
-        let mirror = Mirror(reflecting: object)
-        if let direct = mirror.children.first(where: { $0.label == label }) { return direct.value }
-        return mirror.children.first(where: { ($0.label ?? "").hasSuffix(label) })?.value
+    private func iconCacheKey(identity: String?, uuid: String) -> String {
+        if let identity, !identity.isEmpty { return identity }
+        return uuid
     }
 
-    private func unwrap(_ value: Any?) -> Any? {
-        guard let value else { return nil }
-        let mirror = Mirror(reflecting: value)
-        if mirror.displayStyle == .optional { return mirror.children.first?.value }
-        return value
-    }
-
-    private func readSnapshots() -> [String: RunningSnapshot] {
-        guard let manager = managerObject() else { return [:] }
-        var apps: [AnyObject] = []
-        // Do NOT call KVC valueForKey:@"apps" here: Swift @Published is a
-        // non-Objective-C struct and can crash KVC. Mirror is read-only and
-        // safe for this property wrapper.
-        let mirror = Mirror(reflecting: manager)
-        if let appsChild = mirror.children.first(where: { ($0.label ?? "").contains("apps") }),
-           let found = extractArray(appsChild.value) {
-            apps = found
-        } else {
-            for child in mirror.children {
-                if let found = extractArray(child.value) { apps = found; break }
-            }
-        }
-        var result: [String: RunningSnapshot] = [:]
-        for app in apps {
-            guard let object = app as? NSObject else { continue }
-            var uuid = ""
-            var name = ""
-            if let value = child(object, label: "appUUID") as? String { uuid = value }
-            if let value = child(object, label: "appName") as? String { name = value }
-            guard !uuid.isEmpty else { continue }
-            let info = unwrap(child(object, label: "appInfo")) as? NSObject
-            let view = unwrap(child(object, label: "view")) as? UIView
-            result[uuid] = RunningSnapshot(uuid: uuid, name: name, info: info, view: view)
-        }
-        return result
-    }
-
-    private func iconCacheURL(_ uuid: String) -> URL? {
+    private func iconCacheURL(_ key: String) -> URL? {
         guard let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return nil }
         let dir = base.appendingPathComponent("LCDockIcons", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir.appendingPathComponent("\(uuid).png")
+        return dir.appendingPathComponent(Self.cacheFilename(for: key))
     }
 
-    private func saveIcon(_ image: UIImage?, uuid: String) {
-        guard let image, let url = iconCacheURL(uuid), let data = image.pngData() else { return }
+    private static func cacheFilename(for key: String) -> String {
+        var hash: UInt64 = 14695981039346656037
+        for byte in key.utf8 {
+            hash ^= UInt64(byte)
+            hash = hash &* 1099511628211
+        }
+        return String(format: "icon-%016llx.png", hash)
+    }
+
+    private func saveIcon(_ image: UIImage?, key: String) {
+        guard let image, let url = iconCacheURL(key), let data = image.pngData() else { return }
         try? data.write(to: url, options: .atomic)
     }
 
-    private func loadIcon(uuid: String) -> UIImage? {
-        guard let url = iconCacheURL(uuid), let data = try? Data(contentsOf: url) else { return nil }
+    private func loadIcon(key: String) -> UIImage? {
+        guard let url = iconCacheURL(key), let data = try? Data(contentsOf: url) else { return nil }
         return UIImage(data: data)
     }
 
@@ -188,78 +184,196 @@ final class LCDPController: NSObject, ObservableObject {
             DispatchQueue.main.async { [weak self] in self?.syncFromRuntime() }
             return
         }
-        let running = readSnapshots()
-        let runningUUIDs = Set(running.keys)
-        let dark = UserDefaults.standard.bool(forKey: "darkModeIcon")
 
-        for (uuid, snap) in running where !lastRunningUUIDs.contains(uuid) {
-            let summary = LCDockAppInfoSummary(snap.info)
-            let name = !snap.name.isEmpty ? snap.name : (summary["name"] ?? "App")
-            saveIcon(LCDockIconForAppInfo(snap.info, dark), uuid: uuid)
-            store.record(uuid: uuid, bundleId: summary["bundleId"] ?? "", name: name,
-                         relativePath: summary["relativePath"])
+        // Replace the old snapshot layer with the real Orbit running-task
+        // dictionaries: uuid/title/folder/path/identity/token/active/native
+        // (plus bundle) are mapped directly into LCDPRunningTask.
+        let rawTasks = LCDockOrbitRunningTasks()
+        var entriesByUUID: [String: RunningEntry] = [:]
+        var entriesByToken: [String: RunningEntry] = [:]
+        for rawTask in rawTasks {
+            let fields = LCDPTaskValue.stringKeyed(rawTask)
+            guard let snapshot = LCDPRunningTask(task: fields) else { continue }
+            let handle = orbitHandle(from: rawTask)
+            let entry = RunningEntry(snapshot: snapshot, handle: handle)
+            if let existing = entriesByUUID[snapshot.uuid] {
+                if existing.snapshot.isActive && !snapshot.isActive { continue }
+                if !snapshot.isActive && existing.snapshot.isNative && !snapshot.isNative { continue }
+            }
+            entriesByUUID[snapshot.uuid] = entry
         }
-        lastRunningUUIDs = runningUUIDs
-        snapshots = running
+        for entry in entriesByUUID.values {
+            entriesByToken[entry.snapshot.handleKey] = entry
+        }
+
+        let loadedRecords = store.loadRecent()
+        var recordsByUUID: [String: LCDPRecentRecord] = [:]
+        for record in loadedRecords where recordsByUUID[record.uuid] == nil {
+            recordsByUUID[record.uuid] = record
+        }
+        let previousTokens = lastRunningTokens
+        var iconsByUUID: [String: UIImage] = [:]
+
+        for (uuid, entry) in entriesByUUID {
+            let snapshot = entry.snapshot
+            let record = recordsByUUID[uuid]
+            let name = displayName(for: snapshot, handle: entry.handle)
+            let bundleId = snapshot.bundleId
+            let iconKey = iconCacheKey(identity: snapshot.identity, uuid: uuid)
+            let isNewTask = !previousTokens.contains(snapshot.handleKey)
+
+            var icon = iconCache[iconKey]
+            if isNewTask || icon == nil {
+                if let live = LCDockOrbitIconForTask(entry.handle, LCDPMetrics.iconSize) {
+                    icon = live
+                    iconCache[iconKey] = live
+                    saveIcon(live, key: iconKey)
+                }
+            }
+            if icon == nil, let disk = loadIcon(key: iconKey) {
+                icon = disk
+                iconCache[iconKey] = disk
+            }
+            if let icon { iconsByUUID[uuid] = icon }
+
+            var shouldRecord = isNewTask || record == nil
+            if let record {
+                shouldRecord = shouldRecord
+                    || metadataDiffers(record, snapshot: snapshot, name: name, bundleId: bundleId)
+            }
+            if shouldRecord {
+                let date = record.map { Date(timeIntervalSince1970: $0.lastUsed) } ?? Date()
+                store.record(
+                    uuid: uuid,
+                    bundleId: bundleId.isEmpty ? (record?.bundleId ?? "") : bundleId,
+                    name: name,
+                    identity: snapshot.identity.isEmpty ? record?.identity : snapshot.identity,
+                    folder: snapshot.folder.isEmpty ? record?.folder : snapshot.folder,
+                    path: snapshot.path.isEmpty ? record?.path : snapshot.path,
+                    relativePath: snapshot.folder.isEmpty ? record?.relativePath : snapshot.folder,
+                    at: date
+                )
+            }
+        }
+
+        lastRunningTokens = Set(entriesByToken.keys)
+        runningEntriesByUUID = entriesByUUID
+        runningEntriesByToken = entriesByToken
 
         if let launching = launchingUUID {
-            if running[launching] != nil || Date().timeIntervalSince(launchStartedAt ?? Date()) > 8 {
+            let start = launchStartedAt ?? .distantPast
+            if entriesByUUID[launching] != nil || Date().timeIntervalSince(start) > launchTimeout {
                 launchingUUID = nil
                 launchStartedAt = nil
             }
+        }
+        if let stopping = stoppingUUID, entriesByUUID[stopping] == nil {
+            stoppingUUID = nil
+        }
+        if let active = entriesByUUID.values.first(where: { $0.snapshot.isActive }) {
+            if currentUUID != active.snapshot.uuid { currentUUID = active.snapshot.uuid }
+        } else if let current = currentUUID, entriesByUUID[current] == nil {
+            currentUUID = nil
         }
 
         let hidden = store.hiddenUUIDs()
         let records = store.loadRecent().filter { !hidden.contains($0.uuid) }
         var built: [LCDPItem] = []
         for record in records {
-            let snap = running[record.uuid]
-            let summary = snap.map { LCDockAppInfoSummary($0.info) } ?? [:]
-            let name = snap?.name.isEmpty == false ? snap!.name : (summary["name"] ?? record.name)
-            let image: UIImage?
-            if let snap, let live = LCDockIconForAppInfo(snap.info, dark) {
-                image = live
+            let entry = entriesByUUID[record.uuid]
+            let snapshot = entry?.snapshot
+            let name: String
+            if let entry {
+                name = displayName(for: entry.snapshot, handle: entry.handle)
             } else {
-                image = loadIcon(uuid: record.uuid)
+                name = record.name.isEmpty ? "App" : record.name
+            }
+            let icon: UIImage?
+            if let live = iconsByUUID[record.uuid] {
+                icon = live
+            } else {
+                let key = iconCacheKey(identity: snapshot?.identity ?? record.identity, uuid: record.uuid)
+                if let cached = iconCache[key] {
+                    icon = cached
+                } else if let disk = loadIcon(key: key) {
+                    iconCache[key] = disk
+                    icon = disk
+                } else {
+                    icon = nil
+                }
+            }
+            let bundleId: String
+            if let snapshot, !snapshot.bundleId.isEmpty {
+                bundleId = snapshot.bundleId
+            } else {
+                bundleId = record.bundleId
             }
             built.append(LCDPItem(
-                id: record.uuid, uuid: record.uuid,
-                bundleId: summary["bundleId"] ?? record.bundleId,
-                name: name, icon: image,
-                isRunning: runningUUIDs.contains(record.uuid),
+                id: record.uuid,
+                uuid: record.uuid,
+                bundleId: bundleId,
+                name: name,
+                icon: icon,
+                isRunning: entry != nil,
                 isLaunching: launchingUUID == record.uuid,
                 isStopping: stoppingUUID == record.uuid,
-                isHome: false))
+                isHome: false,
+                identity: snapshot?.identity ?? record.identity,
+                folder: snapshot?.folder ?? record.folder,
+                path: snapshot?.path ?? record.path,
+                token: snapshot?.token,
+                isActive: snapshot?.isActive ?? false,
+                isNative: snapshot?.isNative ?? false
+            ))
         }
-        if let current = currentUUID, !built.contains(where: { $0.uuid == current }) { currentUUID = nil }
         items = built
         if items.isEmpty { expanded = false }
         updateVisibility()
-        updateHostFrame(animated: true)
+        updateHostFrame(animated: false)
         updateDismissWindow()
     }
 
     // MARK: - Actions
 
     func toggleExpanded() {
-        if !expanded && isSuppressedByPolicy { revealedWhileHidden = true }
         expanded.toggle()
     }
 
     func collapse() {
         if expanded { expanded = false }
-        if revealedWhileHidden {
-            revealedWhileHidden = false
-            updateVisibility()
+    }
+
+    private func latestHandle(for item: LCDPItem) -> OrbitTask? {
+        if let token = item.token, !token.isEmpty, let entry = runningEntriesByToken[token] {
+            return entry.handle
         }
+        if let entry = runningEntriesByUUID[item.uuid] {
+            return entry.handle
+        }
+        return nil
     }
 
     func activate(_ item: LCDPItem) {
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { [weak self] in self?.activate(item) }
+            return
+        }
         guard !item.isStopping else { return }
         if item.isRunning {
-            if let view = snapshots[item.uuid]?.view {
-                LCDockActivateGuestView(view)
-                currentUUID = item.uuid
+            // Refresh first so activation always targets the latest task handle.
+            syncFromRuntime()
+            guard let refreshed = items.first(where: { $0.uuid == item.uuid }), refreshed.isRunning,
+                  let handle = latestHandle(for: refreshed) else {
+                collapse()
+                relaunch(item)
+                return
+            }
+            var error: NSError?
+            if LCDockOrbitActivateTask(handle, &error) {
+                currentUUID = refreshed.uuid
+            } else {
+                LCDockOrbitLog("[LCDock] activate failed: \(error?.localizedDescription ?? "unknown error")")
+                syncFromRuntime()
             }
             collapse()
             return
@@ -268,26 +382,93 @@ final class LCDPController: NSObject, ObservableObject {
         collapse()
     }
 
+    private func guest(_ guest: [String: Any], matches record: LCDPRecentRecord,
+                       fallback: LCDPItem) -> Bool {
+        let guestUUID = LCDPTaskValue.string(guest["uuid"])
+        guard !guestUUID.isEmpty else { return false }
+        if !record.uuid.isEmpty && guestUUID != record.uuid { return false }
+
+        let guestIdentity = LCDPTaskValue.string(guest["identity"])
+        let guestFolder = LCDPTaskValue.string(guest["folder"])
+        let guestPath = LCDPTaskValue.string(guest["path"])
+        let guestBundle = LCDPTaskValue.string(guest["bundle"])
+
+        let identity = (record.identity?.isEmpty == false ? record.identity : fallback.identity)
+        let folder = (record.folder?.isEmpty == false ? record.folder : fallback.folder)
+        let path = (record.path?.isEmpty == false ? record.path : fallback.path)
+
+        if let identity, !identity.isEmpty, guestIdentity != identity { return false }
+        if let folder, !folder.isEmpty, guestFolder != folder { return false }
+        if let path, !path.isEmpty, guestPath != path { return false }
+
+        let hasIdentity = !(identity ?? "").isEmpty
+            || !(folder ?? "").isEmpty || !(path ?? "").isEmpty
+        if !hasIdentity {
+            // Legacy records only have uuid/bundleId/relativePath; keep the
+            // bundle check so they cannot match a different app.
+            if !record.bundleId.isEmpty && !guestBundle.isEmpty && guestBundle != record.bundleId {
+                return false
+            }
+        }
+        return true
+    }
+
     func relaunch(_ item: LCDPItem) {
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { [weak self] in self?.relaunch(item) }
+            return
+        }
         guard launchingUUID == nil else { return }
-        guard let record = store.loadRecent().first(where: { $0.uuid == item.uuid }) else { return }
+        guard let record = store.loadRecent().first(where: { $0.uuid == item.uuid }) else {
+            LCDockOrbitLog("[LCDock] relaunch skipped: no recent record for \(item.uuid)")
+            return
+        }
+        var target: OrbitTask?
+        for rawGuest in LCDockOrbitInstalledApps() {
+            let fields = LCDPTaskValue.stringKeyed(rawGuest)
+            guard LCDPTaskValue.bool(fields["launchable"]),
+                  !LCDPTaskValue.bool(fields["builtin"]) else { continue }
+            guard guest(fields, matches: record, fallback: item) else { continue }
+            target = orbitHandle(from: rawGuest)
+            break
+        }
+        guard let target else {
+            LCDockOrbitLog("[LCDock] relaunch skipped: no launchable guest matches \(record.identity ?? record.uuid)")
+            return
+        }
         launchingUUID = item.uuid
         launchStartedAt = Date()
-        let defaults = UserDefaults.standard
-        defaults.set(record.relativePath ?? record.bundleId, forKey: "selected")
-        defaults.set(record.uuid, forKey: "selectedContainer")
-        LCDockLaunchMultitaskGuest(record.name)
+        var error: NSError?
+        if !LCDockOrbitLaunchGuest(target, &error) {
+            launchingUUID = nil
+            launchStartedAt = nil
+            LCDockOrbitLog("[LCDock] launch failed: \(error?.localizedDescription ?? "unknown error")")
+        }
         syncFromRuntime()
     }
 
     func stop(_ item: LCDPItem) {
-        guard item.isRunning, stoppingUUID == nil, let view = snapshots[item.uuid]?.view else { return }
-        stoppingUUID = item.uuid
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { [weak self] in self?.stop(item) }
+            return
+        }
+        guard item.isRunning, stoppingUUID == nil else { return }
         syncFromRuntime()
-        LCDockTerminateGuestView(view)
+        guard let refreshed = items.first(where: { $0.uuid == item.uuid }), refreshed.isRunning,
+              let handle = latestHandle(for: refreshed) else { return }
+        stoppingUUID = refreshed.uuid
+        var error: NSError?
+        if !LCDockOrbitCloseTask(handle, &error) {
+            stoppingUUID = nil
+            LCDockOrbitLog("[LCDock] close failed: \(error?.localizedDescription ?? "unknown error")")
+            syncFromRuntime()
+            return
+        }
+        syncFromRuntime()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
-            self?.stoppingUUID = nil
-            self?.syncFromRuntime()
+            guard let self, self.stoppingUUID == refreshed.uuid else { return }
+            self.stoppingUUID = nil
+            self.syncFromRuntime()
         }
     }
 
@@ -546,20 +727,13 @@ final class LCDPController: NSObject, ObservableObject {
 
     // MARK: - Dock windows
 
-    private var isLandscape: Bool { activeScene?.interfaceOrientation.isLandscape ?? false }
-
-    private var isSuppressedByPolicy: Bool {
-        if !settings.enabled { return false }
-        if settings.hideInLandscape && isLandscape { return true }
-        if settings.starVisibility == .smart && isVideoActive { return true }
-        return false
-    }
-
+    // hideInLandscape, rotateWideVideo and the smart-star visibility toggle
+    // have no LCOrbit bridge signal, so the controller intentionally does not
+    // fake video/landscape behaviour for them.
     private var isSuppressed: Bool {
         if !settings.enabled { return true }
-        if revealedWhileHidden { return false }
-        if LCDockSharedDefaults()?.integer(forKey: "LCMultitaskMode") == 1 { return true }
-        return isSuppressedByPolicy
+        if !LCDockOrbitHost() || !LCDockOrbitIsEnabled() { return true }
+        return false
     }
 
     private func ensureWindows() {
@@ -633,53 +807,9 @@ final class LCDPController: NSObject, ObservableObject {
             return
         }
         let suppressed = isSuppressed
-        isDockHidden = suppressed
+        if isDockHidden != suppressed { isDockHidden = suppressed }
         dockWindow?.isHidden = suppressed
         if suppressed && expanded { expanded = false }
         updateDismissWindow()
-        updateEdgeGestures()
-    }
-
-    private func updateEdgeGestures() {
-        let shouldInstall = started && isSuppressedByPolicy && !revealedWhileHidden && !items.isEmpty
-        if !shouldInstall {
-            if let window = gestureWindow { edgeRecognizers.forEach { window.removeGestureRecognizer($0) } }
-            edgeRecognizers.removeAll(); gestureWindow = nil
-            return
-        }
-        guard let window = hostWindow else { return }
-        if gestureWindow === window && !edgeRecognizers.isEmpty { return }
-        if let old = gestureWindow { edgeRecognizers.forEach { old.removeGestureRecognizer($0) } }
-        edgeRecognizers.removeAll(); gestureWindow = window
-        let edge: UIRectEdge = settings.edge == .bottom ? .bottom : (settings.edge == .left ? .left : .right)
-        let recognizer = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(edgePan(_:)))
-        recognizer.edges = edge
-        window.addGestureRecognizer(recognizer)
-        edgeRecognizers.append(recognizer)
-    }
-
-    @objc private func edgePan(_ gesture: UIScreenEdgePanGestureRecognizer) {
-        guard gesture.state == .changed || gesture.state == .ended else { return }
-        let t = gesture.translation(in: gesture.view)
-        let inward: CGFloat
-        switch settings.edge {
-        case .bottom: inward = -t.y
-        case .left: inward = t.x
-        case .right: inward = -t.x
-        }
-        guard inward > 24 else { return }
-        revealedWhileHidden = true
-        expanded = true
-        updateVisibility()
-    }
-
-    private func pollGuestMedia() {
-        let defaults = LCDockSharedDefaults()
-        let playing = defaults?.bool(forKey: "box.dock.video.active") ?? false
-        let wide = defaults?.bool(forKey: "box.dock.video.wide") ?? false
-        let timestamp = defaults?.double(forKey: "box.dock.video.timestamp") ?? 0
-        let fresh = Date().timeIntervalSince1970 - timestamp < 2.0
-        let active = playing && wide && fresh
-        if active != isVideoActive { isVideoActive = active }
     }
 }

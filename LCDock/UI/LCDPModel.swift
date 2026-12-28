@@ -1,14 +1,70 @@
 //
-//  LCDockModel.swift
+//  LCDPModel.swift
 //  LiveContainerSwiftUI
 //
-//  Data and layout for the Seal-style Dock. The view layer is deliberately
-//  independent from MultitaskDockManager so the old side dock can remain as a
-//  fallback while this module is disabled.
+//  Data and layout for the LCDock. The view layer is deliberately
+//  independent from the multitask engine: the controller maps real LCOrbit
+//  task dictionaries into these UI and persistence models.
 //
 
 import Foundation
 import UIKit
+
+/// Bridges the loosely typed dictionaries returned by the Orbit bridge.
+enum LCDPTaskValue {
+    static func stringKeyed<K: Hashable>(_ task: [K: Any]) -> [String: Any] {
+        var result: [String: Any] = [:]
+        for (key, value) in task {
+            let hashable = AnyHashable(key)
+            if let name = hashable.base as? String { result[name] = value }
+        }
+        return result
+    }
+
+    static func string(_ value: Any?) -> String {
+        if let value = value as? String { return value }
+        if let value = value as? NSString { return value as String }
+        return ""
+    }
+
+    static func bool(_ value: Any?) -> Bool {
+        if let value = value as? NSNumber { return value.boolValue }
+        if let value = value as? Bool { return value }
+        return false
+    }
+}
+
+/// One running task mapped from the dictionary returned by
+/// `LCDockOrbitRunningTasks`. The dictionary itself is kept by the controller
+/// as the bridge handle; it is never persisted.
+struct LCDPRunningTask: Equatable {
+    let uuid: String
+    let token: String
+    let title: String
+    let folder: String
+    let path: String
+    let identity: String
+    let bundleId: String
+    let active: Bool
+    let native: Bool
+
+    init?(task: [String: Any]) {
+        let uuidValue = LCDPTaskValue.string(task["uuid"])
+        guard !uuidValue.isEmpty else { return nil }
+        uuid = uuidValue
+        token = LCDPTaskValue.string(task["token"])
+        title = LCDPTaskValue.string(task["title"])
+        folder = LCDPTaskValue.string(task["folder"])
+        path = LCDPTaskValue.string(task["path"])
+        identity = LCDPTaskValue.string(task["identity"])
+        bundleId = LCDPTaskValue.string(task["bundle"])
+        active = LCDPTaskValue.bool(task["active"])
+        native = LCDPTaskValue.bool(task["native"])
+    }
+
+    /// Token is unique per running task; uuid is the stable container key.
+    var handleKey: String { token.isEmpty ? uuid : token }
+}
 
 struct LCDPRecentRecord: Codable, Equatable {
     var uuid: String
@@ -16,6 +72,22 @@ struct LCDPRecentRecord: Codable, Equatable {
     var name: String
     var lastUsed: Double
     var relativePath: String?
+    var identity: String?
+    var folder: String?
+    var path: String?
+
+    init(uuid: String, bundleId: String, name: String, lastUsed: Double,
+         relativePath: String? = nil, identity: String? = nil,
+         folder: String? = nil, path: String? = nil) {
+        self.uuid = uuid
+        self.bundleId = bundleId
+        self.name = name
+        self.lastUsed = lastUsed
+        self.relativePath = relativePath
+        self.identity = identity
+        self.folder = folder
+        self.path = path
+    }
 }
 
 struct LCDPItem: Identifiable, Equatable {
@@ -28,11 +100,20 @@ struct LCDPItem: Identifiable, Equatable {
     let isLaunching: Bool
     let isStopping: Bool
     let isHome: Bool
+    let identity: String?
+    let folder: String?
+    let path: String?
+    let token: String?
+    let isActive: Bool
+    let isNative: Bool
 
     static func == (lhs: LCDPItem, rhs: LCDPItem) -> Bool {
-        lhs.id == rhs.id && lhs.isRunning == rhs.isRunning
+        lhs.id == rhs.id && lhs.uuid == rhs.uuid && lhs.bundleId == rhs.bundleId
+            && lhs.isRunning == rhs.isRunning
             && lhs.isLaunching == rhs.isLaunching
             && lhs.isStopping == rhs.isStopping
+            && lhs.isActive == rhs.isActive
+            && lhs.isNative == rhs.isNative
             && lhs.name == rhs.name
     }
 }
@@ -64,14 +145,16 @@ final class LCDPStore {
         }
     }
 
-    func record(uuid: String, bundleId: String, name: String, relativePath: String? = nil,
-                at date: Date = Date()) {
+    func record(uuid: String, bundleId: String, name: String,
+                identity: String? = nil, folder: String? = nil, path: String? = nil,
+                relativePath: String? = nil, at date: Date = Date()) {
         queue.sync {
             var records = self.loadRecentLocked()
             records.removeAll { $0.uuid == uuid }
             records.insert(LCDPRecentRecord(uuid: uuid, bundleId: bundleId, name: name,
                                               lastUsed: date.timeIntervalSince1970,
-                                              relativePath: relativePath), at: 0)
+                                              relativePath: relativePath, identity: identity,
+                                              folder: folder, path: path), at: 0)
             self.saveLocked(records)
         }
     }

@@ -32,6 +32,7 @@ for src in \
     "$ROOT/LCOrbit/Core/LCOrbitTaskSwitcher.m" \
     "$ROOT/LCOrbit/Core/LCOrbitGuestService.m" \
     "$ROOT/LCDock/Bridge/LCDockEntry.m" \
+    "$ROOT/LCDock/Bridge/LCDockPluginEntry.m" \
     "$ROOT/LCDock/Bridge/LCDockOrbitBridge.m"
 do
     [ -f "$src" ] || fail "missing Objective-C source: $src"
