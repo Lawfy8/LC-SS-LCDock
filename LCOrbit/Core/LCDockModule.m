@@ -130,7 +130,8 @@
         }];
     }
     self.tasks = tasks;
-    if (tasks.count == 0 && !self.expanded) {
+    BOOL alwaysShow = [NSUserDefaults.standardUserDefaults boolForKey:@"box.dock.alwaysShow"];
+    if (tasks.count == 0 && !self.expanded && !alwaysShow) {
         self.dockWindow.hidden = YES;
         return;
     }
