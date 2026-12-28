@@ -67,11 +67,11 @@ final class LCDPController: NSObject, ObservableObject {
             self?.tick()
         }
         if let timer { RunLoop.main.add(timer, forMode: .common) }
-        NotificationCenter.default.publisher(for: LCDockOrbitConfigChangedNotification)
+        NotificationCenter.default.publisher(for: .LCDockOrbitConfigChanged)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.syncFromRuntime() }
             .store(in: &cancellables)
-        NotificationCenter.default.publisher(for: LCDockOrbitLaunchFailedNotification)
+        NotificationCenter.default.publisher(for: .LCDockOrbitLaunchFailed)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
                 guard let self else { return }
@@ -197,8 +197,8 @@ final class LCDPController: NSObject, ObservableObject {
             let handle = orbitHandle(from: rawTask)
             let entry = RunningEntry(snapshot: snapshot, handle: handle)
             if let existing = entriesByUUID[snapshot.uuid] {
-                if existing.snapshot.isActive && !snapshot.isActive { continue }
-                if !snapshot.isActive && existing.snapshot.isNative && !snapshot.isNative { continue }
+                if existing.snapshot.active && !snapshot.active { continue }
+                if !snapshot.active && existing.snapshot.native && !snapshot.native { continue }
             }
             entriesByUUID[snapshot.uuid] = entry
         }
@@ -270,7 +270,7 @@ final class LCDPController: NSObject, ObservableObject {
         if let stopping = stoppingUUID, entriesByUUID[stopping] == nil {
             stoppingUUID = nil
         }
-        if let active = entriesByUUID.values.first(where: { $0.snapshot.isActive }) {
+        if let active = entriesByUUID.values.first(where: { $0.snapshot.active }) {
             if currentUUID != active.snapshot.uuid { currentUUID = active.snapshot.uuid }
         } else if let current = currentUUID, entriesByUUID[current] == nil {
             currentUUID = nil
@@ -322,8 +322,8 @@ final class LCDPController: NSObject, ObservableObject {
                 folder: snapshot?.folder ?? record.folder,
                 path: snapshot?.path ?? record.path,
                 token: snapshot?.token,
-                isActive: snapshot?.isActive ?? false,
-                isNative: snapshot?.isNative ?? false
+                isActive: snapshot?.active ?? false,
+                isNative: snapshot?.native ?? false
             ))
         }
         items = built
