@@ -137,8 +137,10 @@
     self.surface.backgroundColor = lightGlass ? [UIColor colorWithWhite:0.92 alpha:0.26]
                                               : [UIColor colorWithWhite:0.12 alpha:0.48];
     BOOL side = edge != LCDockEdgeBottom;
+    NSUserDefaults *dockDefaults = NSUserDefaults.standardUserDefaults;
+    CGFloat fraction = [dockDefaults objectForKey:@"box.dock.fraction"] ? [dockDefaults doubleForKey:@"box.dock.fraction"] : 0.5;
     self.surface.frame = [LCDockGeometry frameForEdge:edge screen:scene.screen screenBounds:scene.screen.bounds
-        safeInsets:self.dockWindow.safeAreaInsets expanded:self.expanded taskCount:tasks.count fraction:0.5];
+        safeInsets:self.dockWindow.safeAreaInsets expanded:self.expanded taskCount:tasks.count fraction:fraction];
     UIVisualEffectView *blur = [[UIVisualEffectView alloc] initWithEffect:
         [UIBlurEffect effectWithStyle:lightGlass ? UIBlurEffectStyleSystemThinMaterialLight
                                                  : UIBlurEffectStyleSystemThinMaterialDark]];

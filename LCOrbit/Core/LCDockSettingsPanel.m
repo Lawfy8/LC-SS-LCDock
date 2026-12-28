@@ -84,6 +84,21 @@
     return row;
 }
 
+- (UIView *)fractionRow {
+    UILabel *label = [UILabel new];
+    label.text = @"沿边位置";
+    UISlider *slider = [UISlider new];
+    slider.minimumValue = 0;
+    slider.maximumValue = 1;
+    slider.value = [NSUserDefaults.standardUserDefaults objectForKey:@"box.dock.fraction"] ? [NSUserDefaults.standardUserDefaults doubleForKey:@"box.dock.fraction"] : 0.5;
+    [slider addTarget:self action:@selector(fractionChanged:) forControlEvents:UIControlEventValueChanged];
+    UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[label, slider]];
+    row.axis = UILayoutConstraintAxisHorizontal;
+    row.spacing = 12;
+    [label.widthAnchor constraintEqualToConstant:88].active = YES;
+    return row;
+}
+
 - (void)rebuild {
     for (UIView *view in _stack.arrangedSubviews) { [_stack removeArrangedSubview:view]; [view removeFromSuperview]; }
     [_stack addArrangedSubview:[self cardWithViews:@[
@@ -96,10 +111,15 @@
         [self switchRow:@"星点呼吸" key:@"box.dock.breathing"],
         [self switchRow:@"始终显示" key:@"box.dock.alwaysShow"]
     ]]];
+    [_stack addArrangedSubview:[self cardWithViews:@[[self fractionRow]]]];
     UIButton *restore = [UIButton buttonWithType:UIButtonTypeSystem];
     [restore setTitle:@"恢复已隐藏的 Dock 应用" forState:UIControlStateNormal];
     [restore addTarget:self action:@selector(restoreHidden) forControlEvents:UIControlEventTouchUpInside];
     [_stack addArrangedSubview:[self cardWithViews:@[restore]]];
+    UIButton *reset = [UIButton buttonWithType:UIButtonTypeSystem];
+    [reset setTitle:@"恢复 Dock 默认设置" forState:UIControlStateNormal];
+    [reset addTarget:self action:@selector(resetDefaults) forControlEvents:UIControlEventTouchUpInside];
+    [_stack addArrangedSubview:[self cardWithViews:@[reset]]];
     UILabel *note = [UILabel new];
     note.text = @"由 LCFloatingMenu 的 LCOrbitMultitask 驱动真实多任务切换。任务图标长按可切换、结束或调整 Dock。";
     note.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
@@ -116,6 +136,20 @@
 
 - (void)restoreHidden {
     [[LCDockRuntime sharedRuntime] restoreHidden];
+}
+
+- (void)fractionChanged:(UISlider *)sender {
+    [NSUserDefaults.standardUserDefaults setDouble:sender.value forKey:@"box.dock.fraction"];
+}
+
+- (void)resetDefaults {
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    [defaults removeObjectForKey:@"box.dock.edge"];
+    [defaults removeObjectForKey:@"box.dock.fraction"];
+    [defaults removeObjectForKey:@"box.dock.liquidGlass"];
+    [defaults removeObjectForKey:@"box.dock.breathing"];
+    [defaults removeObjectForKey:@"box.dock.alwaysShow"];
+    [self rebuild];
 }
 
 - (void)toggleChanged:(UISwitch *)sender {
