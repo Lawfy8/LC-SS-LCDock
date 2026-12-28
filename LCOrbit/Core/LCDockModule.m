@@ -23,6 +23,7 @@
 @property (nonatomic, strong, nullable) NSTimer *timer;
 @property (nonatomic, strong, nullable) UIButton *settingsEntry;
 @property (nonatomic) BOOL expanded;
+@property (nonatomic) BOOL dragging;
 @end
 
 @implementation LCDockModule
@@ -116,7 +117,18 @@
 - (void)refresh {
     if (!self.dockWindow || !self.surface) return;
     [self updateSettingsEntry];
+    if (self.dragging) return;
     NSArray<NSDictionary *> *tasks = [LCDockMultitaskAdapter dockTaskSnapshots];
+    NSArray<NSString *> *order = [NSUserDefaults.standardUserDefaults stringArrayForKey:@"box.dock.order"];
+    if (order.count > 0 && tasks.count > 1) {
+        tasks = [tasks sortedArrayUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+            NSUInteger ia = [order indexOfObject:a[@"uuid"] ?: @""];
+            NSUInteger ib = [order indexOfObject:b[@"uuid"] ?: @""];
+            if (ia == NSNotFound) ia = order.count + 1000;
+            if (ib == NSNotFound) ib = order.count + 1000;
+            return ia < ib ? NSOrderedAscending : (ia > ib ? NSOrderedDescending : NSOrderedSame);
+        }];
+    }
     self.tasks = tasks;
     if (tasks.count == 0 && !self.expanded) {
         self.dockWindow.hidden = YES;
@@ -202,12 +214,46 @@
         UILongPressGestureRecognizer *hold = [[UILongPressGestureRecognizer alloc]
             initWithTarget:self action:@selector(holdTask:)];
         [button addGestureRecognizer:hold];
+        UIPanGestureRecognizer *drag = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(dragTask:)];
+        [button addGestureRecognizer:drag];
         [self.surface addSubview:button];
         UIView *dot = [UIView new];
         dot.frame = CGRectMake(22, 57, 5, 5);
         dot.layer.cornerRadius = 2.5;
         dot.backgroundColor = [task[@"active"] boolValue] ? [UIColor colorWithRed:0.22 green:0.92 blue:0.52 alpha:1] : [UIColor colorWithWhite:1 alpha:0.7];
         [button addSubview:dot];
+    }
+}
+
+- (void)dragTask:(UIPanGestureRecognizer *)gesture {
+    if (![gesture.view isKindOfClass:UIButton.class]) return;
+    UIButton *button = (UIButton *)gesture.view;
+    NSString *edge = [NSUserDefaults.standardUserDefaults stringForKey:@"box.dock.edge"] ?: @"bottom";
+    BOOL side = [edge isEqualToString:@"left"] || [edge isEqualToString:@"right"];
+    if (gesture.state == UIGestureRecognizerStateBegan) {
+        self.dragging = YES;
+        button.transform = CGAffineTransformMakeScale(1.12, 1.12);
+    } else if (gesture.state == UIGestureRecognizerStateChanged) {
+        CGPoint translation = [gesture translationInView:self.surface];
+        CGFloat distance = side ? translation.y : translation.x;
+        NSInteger delta = (NSInteger)llround(distance / 56.0);
+        NSInteger target = button.tag + delta;
+        target = MAX(0, MIN(target, (NSInteger)self.tasks.count - 1));
+        if (target != button.tag) {
+            NSMutableArray *reordered = [self.tasks mutableCopy];
+            NSDictionary *moving = reordered[button.tag];
+            [reordered removeObjectAtIndex:button.tag];
+            [reordered insertObject:moving atIndex:target];
+            self.tasks = reordered;
+            button.tag = target;
+            NSMutableArray *uuids = [NSMutableArray array];
+            for (NSDictionary *task in self.tasks) if ([task[@"uuid"] isKindOfClass:NSString.class]) [uuids addObject:task[@"uuid"]];
+            [NSUserDefaults.standardUserDefaults setObject:uuids forKey:@"box.dock.order"];
+        }
+    } else if (gesture.state == UIGestureRecognizerStateEnded || gesture.state == UIGestureRecognizerStateCancelled) {
+        self.dragging = NO;
+        button.transform = CGAffineTransformIdentity;
+        [self refresh];
     }
 }
 
