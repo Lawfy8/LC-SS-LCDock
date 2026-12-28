@@ -1,0 +1,38 @@
+name: LCDock only dylib
+
+on:
+  push:
+    branches: [feat/lcdock-only]
+  workflow_dispatch:
+
+concurrency:
+  group: lcdock-only-dylib
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: xcode-27
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select Xcode 27.2
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: '27.2'
+      - name: Build LCDock.dylib
+        run: |
+          set -euo pipefail
+          sh LCDock/Build/build.sh dist/LCDock.dylib
+      - name: Ad-hoc sign and verify
+        run: |
+          set -euo pipefail
+          codesign --force --sign - --timestamp=none dist/LCDock.dylib
+          codesign --verify --verbose=2 dist/LCDock.dylib
+          test "$(xcrun lipo -archs dist/LCDock.dylib)" = "arm64"
+          xcrun otool -D dist/LCDock.dylib | grep -q '@rpath/LCDock.dylib'
+          ! xcrun nm -gU dist/LCDock.dylib | grep -q 'LCFloatingMenuRegisterWithOrbit'
+      - name: Upload LCDock.dylib
+        uses: actions/upload-artifact@v4
+        with:
+          name: LCDock-dylib-clean
+          path: dist/LCDock.dylib
+          if-no-files-found: error
