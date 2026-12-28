@@ -153,6 +153,16 @@
     } else {
         self.surface.frame = CGRectMake((screen.width-width)/2, screen.height-safeBottom-height-18, width, height);
     }
+    UIVisualEffectView *blur = [[UIVisualEffectView alloc] initWithEffect:
+        [UIBlurEffect effectWithStyle:lightGlass ? UIBlurEffectStyleSystemThinMaterialLight
+                                                 : UIBlurEffectStyleSystemThinMaterialDark]];
+    blur.frame = self.surface.bounds;
+    blur.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    blur.layer.cornerRadius = 28;
+    blur.layer.cornerCurve = kCACornerCurveContinuous;
+    blur.clipsToBounds = YES;
+    blur.userInteractionEnabled = NO;
+    [self.surface insertSubview:blur atIndex:0];
     if (!self.expanded) {
         UILabel *star = [UILabel new];
         star.text = @"✦";
