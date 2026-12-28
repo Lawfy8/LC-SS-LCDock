@@ -68,7 +68,9 @@
     label.text = title;
     UISwitch *toggle = [UISwitch new];
     toggle.tag = (NSInteger)[key hash];
-    [toggle setOn:[NSUserDefaults.standardUserDefaults boolForKey:key] animated:NO];
+    id stored = [NSUserDefaults.standardUserDefaults objectForKey:key];
+    BOOL on = stored ? [stored boolValue] : [key isEqualToString:@"box.dock.breathing"];
+    [toggle setOn:on animated:NO];
     [toggle addTarget:self action:@selector(toggleChanged:) forControlEvents:UIControlEventValueChanged];
     UIView *row = [UIView new];
     label.translatesAutoresizingMaskIntoConstraints = NO;
@@ -126,6 +128,15 @@
     note.textColor = UIColor.secondaryLabelColor;
     note.numberOfLines = 0;
     [_stack addArrangedSubview:note];
+    NSArray<NSDictionary *> *recent = [[LCDockRuntime sharedRuntime] recentTasks];
+    NSUInteger runningCount = 0;
+    for (NSDictionary *task in recent) if ([task[@"running"] boolValue]) runningCount++;
+    UILabel *diag = [UILabel new];
+    diag.text = [NSString stringWithFormat:@"状态：已加载 · 最近 %lu 项 · 运行中 %lu 项", (unsigned long)recent.count, (unsigned long)runningCount];
+    diag.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
+    diag.textColor = UIColor.secondaryLabelColor;
+    diag.numberOfLines = 0;
+    [_stack addArrangedSubview:diag];
 }
 
 - (void)edgeChanged:(UIButton *)sender {

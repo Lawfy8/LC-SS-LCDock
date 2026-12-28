@@ -159,7 +159,9 @@
         star.textAlignment = NSTextAlignmentCenter;
         star.frame = self.surface.bounds;
         [self.surface addSubview:star];
-        if ([NSUserDefaults.standardUserDefaults boolForKey:@"box.dock.breathing"]) {
+        id breathingValue = [NSUserDefaults.standardUserDefaults objectForKey:@"box.dock.breathing"];
+        BOOL breathingEnabled = breathingValue ? [breathingValue boolValue] : YES;
+        if (breathingEnabled) {
             CABasicAnimation *scale = [CABasicAnimation animationWithKeyPath:@"transform.scale"];
             scale.fromValue = @0.94;
             scale.toValue = @1.07;
