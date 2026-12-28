@@ -733,6 +733,10 @@ final class LCDPController: NSObject, ObservableObject {
     private var isSuppressed: Bool {
         if !settings.enabled { return true }
         if !LCDockOrbitHost() || !LCDockOrbitIsEnabled() { return true }
+        if settings.hideInLandscape, let scene = activeScene, scene.interfaceOrientation.isLandscape {
+            return true
+        }
+        if settings.starVisibility == .smart && items.isEmpty { return true }
         return false
     }
 

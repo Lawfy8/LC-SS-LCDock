@@ -76,14 +76,6 @@ struct LCDPSettingsView: View {
                     }
                     .tint(.blue)
                     .padding(.vertical, 9)
-                    divider
-                    Toggle(isOn: $settings.rotateWideVideo) {
-                        Text("全屏宽视频自动横屏")
-                            .font(.system(size: 17))
-                            .foregroundColor(.primary)
-                    }
-                    .tint(.blue)
-                    .padding(.vertical, 9)
                 }
 
                 Button {
