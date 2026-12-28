@@ -3,6 +3,8 @@
 #import "LCOrbitMultitask.h"
 #import "LCDockMultitaskAdapter.h"
 #import "LCDockSettingsPanel.h"
+#import "LCDockRuntime.h"
+#import "LCDockGeometry.h"
 
 @interface LCDockPassThroughView : UIView
 @property (nonatomic, weak) UIView *surface;
@@ -118,17 +120,9 @@
     if (!self.dockWindow || !self.surface) return;
     [self updateSettingsEntry];
     if (self.dragging) return;
-    NSArray<NSDictionary *> *tasks = [LCDockMultitaskAdapter dockTaskSnapshots];
-    NSArray<NSString *> *order = [NSUserDefaults.standardUserDefaults stringArrayForKey:@"box.dock.order"];
-    if (order.count > 0 && tasks.count > 1) {
-        tasks = [tasks sortedArrayUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
-            NSUInteger ia = [order indexOfObject:a[@"uuid"] ?: @""];
-            NSUInteger ib = [order indexOfObject:b[@"uuid"] ?: @""];
-            if (ia == NSNotFound) ia = order.count + 1000;
-            if (ib == NSNotFound) ib = order.count + 1000;
-            return ia < ib ? NSOrderedAscending : (ia > ib ? NSOrderedDescending : NSOrderedSame);
-        }];
-    }
+    LCDockRuntime *runtime = [LCDockRuntime sharedRuntime];
+    [runtime refresh];
+    NSArray<NSDictionary *> *tasks = [runtime visibleRunningTasks];
     self.tasks = tasks;
     BOOL alwaysShow = [NSUserDefaults.standardUserDefaults boolForKey:@"box.dock.alwaysShow"];
     if (tasks.count == 0 && !self.expanded && !alwaysShow) {
@@ -138,22 +132,13 @@
     self.dockWindow.hidden = NO;
     [self.surface.subviews makeObjectsPerformSelector:@selector(removeFromSuperview)];
     UIWindowScene *scene = self.dockWindow.windowScene;
-    CGSize screen = scene.screen.bounds.size;
-    NSString *edge = [NSUserDefaults.standardUserDefaults stringForKey:@"box.dock.edge"] ?: @"bottom";
+    LCDockEdge edge = [LCDockGeometry edgeFromDefaults];
     BOOL lightGlass = [NSUserDefaults.standardUserDefaults boolForKey:@"box.dock.liquidGlass"];
     self.surface.backgroundColor = lightGlass ? [UIColor colorWithWhite:0.92 alpha:0.26]
                                               : [UIColor colorWithWhite:0.12 alpha:0.48];
-    BOOL side = [edge isEqualToString:@"left"] || [edge isEqualToString:@"right"];
-    CGFloat width = self.expanded ? (side ? 68 : MAX(96, MIN(screen.width - 32, (tasks.count + 1) * 56.0 + 24))) : 84;
-    CGFloat height = self.expanded ? (side ? MIN(screen.height - 80, (tasks.count + 1) * 56.0 + 24) : 70) : (side ? 72 : 34);
-    CGFloat safeBottom = self.dockWindow.safeAreaInsets.bottom;
-    if ([edge isEqualToString:@"left"]) {
-        self.surface.frame = CGRectMake(8, (screen.height-height)/2, width, height);
-    } else if ([edge isEqualToString:@"right"]) {
-        self.surface.frame = CGRectMake(screen.width-width-8, (screen.height-height)/2, width, height);
-    } else {
-        self.surface.frame = CGRectMake((screen.width-width)/2, screen.height-safeBottom-height-18, width, height);
-    }
+    BOOL side = edge != LCDockEdgeBottom;
+    self.surface.frame = [LCDockGeometry frameForEdge:edge screen:scene.screen screenBounds:scene.screen.bounds
+        safeInsets:self.dockWindow.safeAreaInsets expanded:self.expanded taskCount:tasks.count fraction:0.5];
     UIVisualEffectView *blur = [[UIVisualEffectView alloc] initWithEffect:
         [UIBlurEffect effectWithStyle:lightGlass ? UIBlurEffectStyleSystemThinMaterialLight
                                                  : UIBlurEffectStyleSystemThinMaterialDark]];
@@ -220,6 +205,14 @@
         NSString *title = task[@"title"];
         [button setTitle:(title.length ? [title substringToIndex:1] : @"?") forState:UIControlStateNormal];
         [button setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+        UIImage *appIcon = [LCDockGeometry iconForTask:task size:34];
+        if (appIcon) {
+            [button setTitle:@"" forState:UIControlStateNormal];
+            [button setImage:appIcon forState:UIControlStateNormal];
+            button.imageView.contentMode = UIViewContentModeScaleAspectFit;
+            button.imageView.layer.cornerRadius = 8;
+            button.imageView.clipsToBounds = YES;
+        }
         button.tag = (NSInteger)i;
         [button addTarget:self action:@selector(tapTask:) forControlEvents:UIControlEventTouchUpInside];
         UILongPressGestureRecognizer *hold = [[UILongPressGestureRecognizer alloc]
@@ -259,7 +252,7 @@
             button.tag = target;
             NSMutableArray *uuids = [NSMutableArray array];
             for (NSDictionary *task in self.tasks) if ([task[@"uuid"] isKindOfClass:NSString.class]) [uuids addObject:task[@"uuid"]];
-            [NSUserDefaults.standardUserDefaults setObject:uuids forKey:@"box.dock.order"];
+            [NSUserDefaults.standardUserDefaults setObject:uuids forKey:@"box.dock.order.v1"];
         }
     } else if (gesture.state == UIGestureRecognizerStateEnded || gesture.state == UIGestureRecognizerStateCancelled) {
         self.dragging = NO;
