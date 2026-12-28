@@ -122,7 +122,7 @@
     if (self.dragging) return;
     LCDockRuntime *runtime = [LCDockRuntime sharedRuntime];
     [runtime refresh];
-    NSArray<NSDictionary *> *tasks = [runtime visibleRunningTasks];
+    NSArray<NSDictionary *> *tasks = [runtime recentTasks];
     self.tasks = tasks;
     BOOL alwaysShow = [NSUserDefaults.standardUserDefaults boolForKey:@"box.dock.alwaysShow"];
     if (tasks.count == 0 && !self.expanded && !alwaysShow) {
@@ -224,7 +224,15 @@
         UIView *dot = [UIView new];
         dot.frame = CGRectMake(22, 57, 5, 5);
         dot.layer.cornerRadius = 2.5;
-        dot.backgroundColor = [task[@"active"] boolValue] ? [UIColor colorWithRed:0.22 green:0.92 blue:0.52 alpha:1] : [UIColor colorWithWhite:1 alpha:0.7];
+        if ([task[@"active"] boolValue]) {
+            dot.backgroundColor = [UIColor colorWithRed:0.22 green:0.92 blue:0.52 alpha:1];
+        } else if ([task[@"running"] boolValue]) {
+            dot.backgroundColor = [UIColor colorWithWhite:1 alpha:0.82];
+        } else {
+            dot.backgroundColor = UIColor.clearColor;
+            dot.layer.borderWidth = 1;
+            dot.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.65].CGColor;
+        }
         [button addSubview:dot];
     }
 }
@@ -345,17 +353,26 @@
     UIAlertController *menu = [UIAlertController alertControllerWithTitle:task[@"title"]
         message:nil preferredStyle:UIAlertControllerStyleActionSheet];
     __weak typeof(self) weakSelf = self;
-    [menu addAction:[UIAlertAction actionWithTitle:@"切换到此任务" style:UIAlertActionStyleDefault
+    BOOL running = [task[@"running"] boolValue];
+    [menu addAction:[UIAlertAction actionWithTitle:(running ? @"切换到此任务" : @"重新启动") style:UIAlertActionStyleDefault
         handler:^(UIAlertAction *action) {
             NSError *error = nil;
-            [LCDockMultitaskAdapter activateDockTask:task error:&error];
+            if (running) [LCDockRuntime.sharedRuntime activateTask:task error:&error];
+            else [LCDockRuntime.sharedRuntime restartTaskForRecord:task error:&error];
             weakSelf.expanded = NO;
             [weakSelf refresh];
         }]];
+    if (running) {
     [menu addAction:[UIAlertAction actionWithTitle:@"结束运行" style:UIAlertActionStyleDestructive
         handler:^(UIAlertAction *action) {
             NSError *error = nil;
-            [LCDockMultitaskAdapter closeDockTask:task error:&error];
+            [LCDockRuntime.sharedRuntime closeTask:task error:&error];
+            [weakSelf refresh];
+        }]];
+    }
+    [menu addAction:[UIAlertAction actionWithTitle:@"从 Dock 隐藏" style:UIAlertActionStyleDefault
+        handler:^(UIAlertAction *action) {
+            [LCDockRuntime.sharedRuntime hideUUID:task[@"uuid"]];
             [weakSelf refresh];
         }]];
     [menu addAction:[UIAlertAction actionWithTitle:@"Dock 位置：左/底/右循环" style:UIAlertActionStyleDefault
@@ -386,7 +403,9 @@
     if (sender.tag < 0 || sender.tag >= (NSInteger)self.tasks.count) return;
     NSDictionary *task = self.tasks[sender.tag];
     NSError *error = nil;
-    BOOL ok = [LCDockMultitaskAdapter activateDockTask:task error:&error];
+    BOOL running = [task[@"running"] boolValue];
+    BOOL ok = running ? [LCDockRuntime.sharedRuntime activateTask:task error:&error]
+                      : [LCDockRuntime.sharedRuntime restartTaskForRecord:task error:&error];
     NSLog(@"[LCDock] activate %@ ok=%d error=%@", task[@"title"], ok, error.localizedDescription);
     self.expanded = NO;
     [self refresh];

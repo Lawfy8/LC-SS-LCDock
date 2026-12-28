@@ -1,4 +1,5 @@
 #import "LCDockSettingsPanel.h"
+#import "LCDockRuntime.h"
 
 @implementation LCDockSettingsPanel {
     UIScrollView *_scroll;
@@ -95,6 +96,10 @@
         [self switchRow:@"星点呼吸" key:@"box.dock.breathing"],
         [self switchRow:@"始终显示" key:@"box.dock.alwaysShow"]
     ]]];
+    UIButton *restore = [UIButton buttonWithType:UIButtonTypeSystem];
+    [restore setTitle:@"恢复已隐藏的 Dock 应用" forState:UIControlStateNormal];
+    [restore addTarget:self action:@selector(restoreHidden) forControlEvents:UIControlEventTouchUpInside];
+    [_stack addArrangedSubview:[self cardWithViews:@[restore]]];
     UILabel *note = [UILabel new];
     note.text = @"由 LCFloatingMenu 的 LCOrbitMultitask 驱动真实多任务切换。任务图标长按可切换、结束或调整 Dock。";
     note.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
@@ -107,6 +112,10 @@
     NSString *edge = @[@"bottom", @"left", @"right"][sender.tag];
     [NSUserDefaults.standardUserDefaults setObject:edge forKey:@"box.dock.edge"];
     [self rebuild];
+}
+
+- (void)restoreHidden {
+    [[LCDockRuntime sharedRuntime] restoreHidden];
 }
 
 - (void)toggleChanged:(UISwitch *)sender {
