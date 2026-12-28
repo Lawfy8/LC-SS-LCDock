@@ -106,7 +106,7 @@
     [self.surface.subviews makeObjectsPerformSelector:@selector(removeFromSuperview)];
     UIWindowScene *scene = self.dockWindow.windowScene;
     CGSize screen = scene.screen.bounds.size;
-    CGFloat width = self.expanded ? MAX(96, MIN(screen.width - 32, tasks.count * 56.0 + 24)) : 84;
+    CGFloat width = self.expanded ? MAX(96, MIN(screen.width - 32, (tasks.count + 1) * 56.0 + 24)) : 84;
     CGFloat height = self.expanded ? 70 : 34;
     CGFloat safeBottom = self.dockWindow.safeAreaInsets.bottom;
     self.surface.frame = CGRectMake((screen.width-width)/2, screen.height-safeBottom-height-18, width, height);
@@ -130,10 +130,18 @@
         [self.surface addSubview:empty];
         return;
     }
+    UIButton *home = [UIButton buttonWithType:UIButtonTypeCustom];
+    home.frame = CGRectMake(12, 9, 48, 52);
+    home.backgroundColor = [UIColor colorWithWhite:1 alpha:0.16];
+    home.layer.cornerRadius = 12;
+    [home setTitle:@"⌂" forState:UIControlStateNormal];
+    home.titleLabel.font = [UIFont systemFontOfSize:24 weight:UIFontWeightSemibold];
+    [home addTarget:self action:@selector(goHome) forControlEvents:UIControlEventTouchUpInside];
+    [self.surface addSubview:home];
     for (NSUInteger i = 0; i < tasks.count; i++) {
         NSDictionary *task = tasks[i];
         UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
-        button.frame = CGRectMake(12 + i * 56.0, 9, 48, 52);
+        button.frame = CGRectMake(12 + (i + 1) * 56.0, 9, 48, 52);
         button.backgroundColor = [UIColor colorWithWhite:1 alpha:0.20];
         button.layer.cornerRadius = 12;
         button.titleLabel.font = [UIFont systemFontOfSize:18 weight:UIFontWeightSemibold];
@@ -142,6 +150,9 @@
         [button setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
         button.tag = (NSInteger)i;
         [button addTarget:self action:@selector(tapTask:) forControlEvents:UIControlEventTouchUpInside];
+        UILongPressGestureRecognizer *hold = [[UILongPressGestureRecognizer alloc]
+            initWithTarget:self action:@selector(holdTask:)];
+        [button addGestureRecognizer:hold];
         [self.surface addSubview:button];
         UIView *dot = [UIView new];
         dot.frame = CGRectMake(22, 57, 5, 5);
@@ -149,6 +160,44 @@
         dot.backgroundColor = [task[@"active"] boolValue] ? [UIColor colorWithRed:0.22 green:0.92 blue:0.52 alpha:1] : [UIColor colorWithWhite:1 alpha:0.7];
         [button addSubview:dot];
     }
+}
+
+- (void)goHome {
+    [LCDockMultitaskAdapter returnDockHome];
+    self.expanded = NO;
+    [self refresh];
+}
+
+- (void)holdTask:(UILongPressGestureRecognizer *)gesture {
+    if (gesture.state != UIGestureRecognizerStateBegan) return;
+    UIView *button = gesture.view;
+    if (![button isKindOfClass:UIButton.class]) return;
+    NSInteger index = ((UIButton *)button).tag;
+    if (index < 0 || index >= (NSInteger)self.tasks.count) return;
+    NSDictionary *task = self.tasks[index];
+    UIAlertController *menu = [UIAlertController alertControllerWithTitle:task[@"title"]
+        message:nil preferredStyle:UIAlertControllerStyleActionSheet];
+    __weak typeof(self) weakSelf = self;
+    [menu addAction:[UIAlertAction actionWithTitle:@"切换到此任务" style:UIAlertActionStyleDefault
+        handler:^(UIAlertAction *action) {
+            NSError *error = nil;
+            [LCDockMultitaskAdapter activateDockTask:task error:&error];
+            weakSelf.expanded = NO;
+            [weakSelf refresh];
+        }]];
+    [menu addAction:[UIAlertAction actionWithTitle:@"结束运行" style:UIAlertActionStyleDestructive
+        handler:^(UIAlertAction *action) {
+            NSError *error = nil;
+            [LCDockMultitaskAdapter closeDockTask:task error:&error];
+            [weakSelf refresh];
+        }]];
+    [menu addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    UIViewController *host = self.dockWindow.rootViewController;
+    if (UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad) {
+        menu.popoverPresentationController.sourceView = button;
+        menu.popoverPresentationController.sourceRect = button.bounds;
+    }
+    [host presentViewController:menu animated:YES completion:nil];
 }
 
 - (void)tapTask:(UIButton *)sender {
