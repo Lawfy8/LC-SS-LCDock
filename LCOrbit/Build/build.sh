@@ -74,6 +74,7 @@ xcrun clang "$BUILD_COMMIT_FLAG" -arch arm64 -isysroot "$SDK" -miphoneos-version
     "$ROOT/LCOrbit/Core/LCDockModule.m" \
     "$ROOT/LCOrbit/Core/LCDockSettingsPanel.m" \
     "$ROOT/LCOrbit/Core/LCDockRuntime.m" \
+    "$ROOT/LCOrbit/Core/LCDockGeometry.m" \
     "$ROOT/LCFloatingMenu/LCFloatingMenu.m" \
     -o "$OUT"
 file "$OUT"
