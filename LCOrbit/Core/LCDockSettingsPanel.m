@@ -67,7 +67,7 @@
     label.text = title;
     UISwitch *toggle = [UISwitch new];
     toggle.tag = (NSInteger)[key hash];
-    toggle.isOn = [NSUserDefaults.standardUserDefaults boolForKey:key];
+    [toggle setOn:[NSUserDefaults.standardUserDefaults boolForKey:key] animated:NO];
     [toggle addTarget:self action:@selector(toggleChanged:) forControlEvents:UIControlEventValueChanged];
     UIView *row = [UIView new];
     label.translatesAutoresizingMaskIntoConstraints = NO;
