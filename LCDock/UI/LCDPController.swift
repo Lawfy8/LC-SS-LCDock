@@ -631,10 +631,10 @@ final class LCDPController: NSObject, ObservableObject {
         var labelRect = CGRect.null
         let found = LCDockOrbitFindLabelRect(window, ["多任务", "Multitasking", "多工"], &labelRect)
         let row: CGRect? = found ? labelRect : nil
-        // The entry belongs under LiveContainer Settings -> Multitasking only.
-        // Generic ObjC accessibility scanning handles SwiftUI text that is not
-        // backed by UILabel/UIAccessibilityElement in this LC build.
-        let visible = row != nil
+        // Keep the entry reachable even if LC's private SwiftUI hierarchy hides
+        // the Multitasking label from accessibility. When the row is found it
+        // is anchored directly underneath it.
+        let visible = true
         if lastEntryVisible != visible {
             lastEntryVisible = visible
             entryWindow.isHidden = !visible
@@ -745,7 +745,6 @@ final class LCDPController: NSObject, ObservableObject {
     // fake video/landscape behaviour for them.
     private var isSuppressed: Bool {
         if !settings.enabled { return true }
-        if !LCDockOrbitHost() || !LCDockOrbitIsEnabled() { return true }
         if settings.hideInLandscape, let scene = activeScene, scene.interfaceOrientation.isLandscape {
             return true
         }
