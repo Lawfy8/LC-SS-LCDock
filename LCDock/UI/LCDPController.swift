@@ -633,7 +633,7 @@ final class LCDPController: NSObject, ObservableObject {
         if lastEntryVisible != visible {
             lastEntryVisible = visible
             entryWindow.isHidden = !visible
-            LCDockOrbitLog("[LCDock] settings entry visible=\(visible) rowFound=\(row != nil)")
+            LCDockOrbitLog("[LCDock] gear entry visible=\(visible)")
         }
         guard visible else { return }
         let bounds = window.bounds
