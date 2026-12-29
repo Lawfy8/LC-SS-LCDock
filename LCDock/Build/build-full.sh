@@ -23,6 +23,9 @@ rm -rf "$BUILD_DIR"
 mkdir -p "$BUILD_DIR" "$(dirname -- "$OUT")"
 
 for src in \
+    "$ROOT/LCOrbit/Core/LCOrbitCore.m" \
+    "$ROOT/LCOrbit/Core/LCOrbitOverlayManager.m" \
+    "$ROOT/LCOrbit/Core/LCOrbitEventBus.m" \
     "$ROOT/LCOrbit/Core/LCOrbitMultitask.m" \
     "$ROOT/LCOrbit/Core/LCOrbitMultitaskUI.m" \
     "$ROOT/LCOrbit/Core/LCOrbitHost.m" \

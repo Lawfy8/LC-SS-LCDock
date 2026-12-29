@@ -102,6 +102,9 @@ final class LCDPController: NSObject, ObservableObject {
         entryWindow?.isHidden = true
         dockWindow = nil; dismissWindow = nil; entryWindow = nil
         host = nil; entryHost = nil
+        settingsHost = nil
+        settingsPresented = false
+        lastEntryVisible = nil
         launchingUUID = nil
         stoppingUUID = nil
         launchStartedAt = nil
@@ -259,30 +262,6 @@ final class LCDPController: NSObject, ObservableObject {
         lastRunningTokens = Set(entriesByToken.keys)
         runningEntriesByUUID = entriesByUUID
         runningEntriesByToken = entriesByToken
-
-        // If the multitask engine has not reported any running tasks yet, seed
-        // the recent list with installed launchable apps so the Dock still
-        // recognizes real apps and can launch them through LCOrbitMultitask.
-        if entriesByUUID.isEmpty {
-            let known = Set(loadedRecords.map { $0.uuid })
-            let hiddenForSeed = store.hiddenUUIDs()
-            for rawGuest in LCDockOrbitInstalledApps() {
-                let fields = LCDPTaskValue.stringKeyed(rawGuest)
-                guard LCDPTaskValue.bool(fields["launchable"]),
-                      !LCDPTaskValue.bool(fields["builtin"]) else { continue }
-                let uuid = LCDPTaskValue.string(fields["uuid"])
-                guard !uuid.isEmpty, !known.contains(uuid), !hiddenForSeed.contains(uuid) else { continue }
-                let title = LCDPTaskValue.string(fields["title"])
-                let name = title.isEmpty ? (LCDPTaskValue.string(fields["path"]) as NSString).lastPathComponent : title
-                store.record(uuid: uuid,
-                             bundleId: LCDPTaskValue.string(fields["bundle"]),
-                             name: name.isEmpty ? "App" : name,
-                             identity: LCDPTaskValue.string(fields["identity"]),
-                             folder: LCDPTaskValue.string(fields["folder"]),
-                             path: LCDPTaskValue.string(fields["path"]),
-                             relativePath: LCDPTaskValue.string(fields["folder"]))
-            }
-        }
 
         if let launching = launchingUUID {
             let start = launchStartedAt ?? .distantPast
@@ -745,41 +724,97 @@ final class LCDPController: NSObject, ObservableObject {
         guard !settingsPresented else { return }
         settingsPresented = true
         entryWindow?.isHidden = true
+        lastEntryVisible = false
         dockWindow?.isHidden = true
         dismissWindow?.isHidden = true
+        collapse()
         let root = AnyView(NavigationStack { LCDPSettingsView(onClose: { [weak self] in self?.closeSettings() }) })
         let host = UIHostingController(rootView: root)
         settingsHost = host
-        host.modalPresentationStyle = .pageSheet
+        host.modalPresentationStyle = UIModalPresentationStyle.pageSheet
         if let presentation = host.sheetPresentationController {
             presentation.detents = [.large()]
             presentation.prefersGrabberVisible = true
         }
         DispatchQueue.main.async { [weak self, weak host] in
-            guard let self, let host else { return }
-            var presenter = self.hostWindow?.rootViewController
-            while let next = presenter?.presentedViewController, !next.isBeingDismissed {
-                presenter = next
-            }
-            guard let presenter else {
-                self.settingsPresented = false
-                self.settingsHost = nil
+            guard let self else { return }
+            guard let host else {
+                self.failSettingsPresentation("settings host was deallocated")
                 return
             }
+            guard let presenter = self.presentableSettingsPresenter(for: host) else {
+                self.failSettingsPresentation("no presentable top view controller")
+                return
+            }
+            LCDockOrbitLog("[LCDock] presenting settings from \(String(reflecting: type(of: presenter)))")
             presenter.present(host, animated: true) { [weak self] in
+                guard let self else { return }
                 if host.presentingViewController == nil {
-                    self?.settingsPresented = false
-                    self?.settingsHost = nil
+                    self.failSettingsPresentation("sheet has no presentingViewController after present")
+                }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+                guard let self, self.settingsPresented, self.settingsHost === host else { return }
+                if host.presentingViewController == nil {
+                    self.failSettingsPresentation("sheet completion was not invoked and no presenter is attached")
                 }
             }
         }
     }
 
+    /// Follow presented -> navigation top -> selected tab from the host root
+    /// and return the deepest controller that can actually present a sheet.
+    private func presentableSettingsPresenter(for host: UIViewController) -> UIViewController? {
+        var chain: [UIViewController] = []
+        func descend(_ vc: UIViewController?, depth: Int = 0) {
+            guard let vc, depth < 16, !chain.contains(where: { $0 === vc }) else { return }
+            chain.append(vc)
+            if let presented = vc.presentedViewController, !presented.isBeingDismissed {
+                descend(presented, depth: depth + 1)
+                return
+            }
+            if let nav = vc as? UINavigationController, let top = nav.topViewController {
+                descend(top, depth: depth + 1)
+                return
+            }
+            if let tab = vc as? UITabBarController, let selected = tab.selectedViewController {
+                descend(selected, depth: depth + 1)
+            }
+        }
+        descend(hostWindow?.rootViewController)
+        return chain.reversed().first { candidate in
+            !candidate.isBeingDismissed &&
+            !candidate.isBeingPresented &&
+            candidate.view.window != nil &&
+            (candidate.presentedViewController == nil || candidate.presentedViewController?.isBeingDismissed == true) &&
+            candidate.canPresent(host)
+        }
+    }
+
+    private func failSettingsPresentation(_ reason: String) {
+        LCDockOrbitLog("[LCDock] settings presentation failed: \(reason)")
+        settingsPresented = false
+        settingsHost = nil
+        lastEntryVisible = nil
+        updateVisibility()
+        refreshSettingsEntry()
+    }
+
     func closeSettings() {
-        settingsHost?.dismiss(animated: true)
+        let host = settingsHost
         settingsHost = nil
         settingsPresented = false
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in self?.refreshSettingsEntry() }
+        lastEntryVisible = nil
+        if let host, host.presentingViewController != nil {
+            host.dismiss(animated: true) { [weak self] in
+                self?.updateVisibility()
+                self?.refreshSettingsEntry()
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+            self?.updateVisibility()
+            self?.refreshSettingsEntry()
+        }
     }
 
     // MARK: - Dock windows
