@@ -220,3 +220,49 @@ void LCDockOrbitLog(NSString *message) {
     } @catch (__unused NSException *exception) {
     }
 }
+
+static BOOL LCDockFindLabelRecursive(UIView *view, UIWindow *window, NSSet<NSString *> *labels,
+                                     NSUInteger *remaining, CGRect *outRect) {
+    if (!view || !*remaining || view.hidden || view.alpha < 0.03) return NO;
+    --*remaining;
+    NSString *text = nil;
+    if ([view isKindOfClass:UILabel.class]) text = ((UILabel *)view).text;
+    if (text.length == 0) text = view.accessibilityLabel;
+    if (text.length && [labels containsObject:text]) {
+        CGRect rect = [view convertRect:view.bounds toView:window];
+        if (!CGRectIsNull(rect) && rect.size.width > 20 && rect.size.height > 0 &&
+            rect.size.height <= 140 && rect.origin.y >= -rect.size.height &&
+            rect.origin.y <= CGRectGetHeight(window.bounds)) {
+            *outRect = rect;
+            return YES;
+        }
+    }
+    NSArray *elements = view.accessibilityElements;
+    if ([elements isKindOfClass:NSArray.class]) {
+        for (id element in elements) {
+            if (!*remaining) break;
+            --*remaining;
+            if (![element respondsToSelector:@selector(accessibilityLabel)] ||
+                ![element respondsToSelector:@selector(accessibilityFrame)]) continue;
+            NSString *name = [element accessibilityLabel];
+            if (![name isKindOfClass:NSString.class] || ![labels containsObject:name]) continue;
+            CGRect screenRect = [element accessibilityFrame];
+            CGRect rect = [window convertRect:screenRect fromWindow:nil];
+            if (!CGRectIsNull(rect) && rect.size.width > 20 && rect.size.height > 0) {
+                *outRect = rect;
+                return YES;
+            }
+        }
+    }
+    for (UIView *child in view.subviews) {
+        if (LCDockFindLabelRecursive(child, window, labels, remaining, outRect)) return YES;
+    }
+    return NO;
+}
+
+BOOL LCDockOrbitFindLabelRect(UIWindow *window, NSArray<NSString *> *labels, CGRect *outRect) {
+    if (!window.rootViewController.view || labels.count == 0 || !outRect) return NO;
+    NSUInteger remaining = 2200;
+    return LCDockFindLabelRecursive(window.rootViewController.view, window,
+                                    [NSSet setWithArray:labels], &remaining, outRect);
+}

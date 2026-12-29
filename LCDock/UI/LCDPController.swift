@@ -628,13 +628,13 @@ final class LCDPController: NSObject, ObservableObject {
         // Prefer the actual visible Multitasking row as the anchor. This works
         // even when LC's SwiftUI uses a custom floating tab bar that is not a
         // UITabBarController/UITabBar, which defeated the old detector.
-        let row = findSettingsRow(containing: ["多任务", "Multitasking", "多工"])
-        // Diagnostic-safe visibility: once the host controller is running,
-        // always expose the entry. When the Multitasking row is found it sits
-        // directly underneath it; otherwise it falls back to the bottom.
-        // This avoids a completely invisible plugin when LC changes its
-        // private SwiftUI view hierarchy.
-        let visible = true
+        var labelRect = CGRect.null
+        let found = LCDockOrbitFindLabelRect(window, ["多任务", "Multitasking", "多工"], &labelRect)
+        let row: CGRect? = found ? labelRect : nil
+        // The entry belongs under LiveContainer Settings -> Multitasking only.
+        // Generic ObjC accessibility scanning handles SwiftUI text that is not
+        // backed by UILabel/UIAccessibilityElement in this LC build.
+        let visible = row != nil
         if lastEntryVisible != visible {
             lastEntryVisible = visible
             entryWindow.isHidden = !visible

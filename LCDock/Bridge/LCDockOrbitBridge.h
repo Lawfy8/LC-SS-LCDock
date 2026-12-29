@@ -21,5 +21,6 @@ NSArray<NSDictionary *> *LCDockOrbitInstalledApps(void);
 UIImage * _Nullable LCDockOrbitIconForTask(NSDictionary *task, CGFloat size);
 NSString * _Nullable LCDockOrbitDisplayName(NSDictionary *task);
 void LCDockOrbitLog(NSString *message);
+BOOL LCDockOrbitFindLabelRect(UIWindow *window, NSArray<NSString *> *labels, CGRect *outRect);
 
 NS_ASSUME_NONNULL_END
