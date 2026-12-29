@@ -628,8 +628,8 @@ final class LCDPController: NSObject, ObservableObject {
         // Prefer the actual visible Multitasking row as the anchor. This works
         // even when LC's SwiftUI uses a custom floating tab bar that is not a
         // UITabBarController/UITabBar, which defeated the old detector.
-        // Floating gear button in the top-right of LC's main App page.
-        let visible = !settingsPresented
+        // Floating gear button fixed to the App tab only.
+        let visible = !settingsPresented && isAppTabSelected()
         if lastEntryVisible != visible {
             lastEntryVisible = visible
             entryWindow.isHidden = !visible
@@ -640,7 +640,7 @@ final class LCDPController: NSObject, ObservableObject {
         let size = CGSize(width: 44, height: 44)
         let safeTop = window.safeAreaInsets.top
         let frame = CGRect(x: bounds.width - 16 - size.width,
-                           y: safeTop + 62, width: size.width, height: size.height)
+                           y: safeTop + 20, width: size.width, height: size.height)
         if abs(frame.minY - lastEntryFrame.minY) > 0.5 ||
             abs(frame.width - lastEntryFrame.width) > 0.5 ||
             abs(frame.height - lastEntryFrame.height) > 0.5 {
@@ -655,6 +655,37 @@ final class LCDPController: NSObject, ObservableObject {
         if let text = (view as? UIButton)?.currentTitle, !text.isEmpty { return text }
         if let text = view.accessibilityLabel, !text.isEmpty { return text }
         return nil
+    }
+
+    private func isAppTabSelected() -> Bool {
+        guard let window = hostWindow, let root = window.rootViewController else { return false }
+        let appTitles: Set<String> = ["App", "应用", "應用"]
+        for controller in descendants(of: root) {
+            if let tab = controller as? UITabBarController {
+                let title = tab.selectedViewController?.tabBarItem.title
+                    ?? tab.tabBar.selectedItem?.title ?? ""
+                if appTitles.contains(title) { return true }
+            }
+        }
+        var selectedTitles: [String] = []
+        func findSelected(_ view: UIView, depth: Int) {
+            guard depth < 20 else { return }
+            if view.isAccessibilityElement, view.accessibilityTraits.contains(.selected),
+               let label = view.accessibilityLabel, !label.isEmpty {
+                selectedTitles.append(label)
+            }
+            for sub in view.subviews { findSelected(sub, depth: depth + 1) }
+        }
+        findSelected(root.view, depth: 0)
+        if selectedTitles.contains(where: { appTitles.contains($0) }) { return true }
+        // The large "App" page heading sits at the upper-left on the App tab.
+        var rect = CGRect.null
+        if LCDockOrbitFindLabelRect(window, ["App"], &rect) {
+            if rect.minX < window.bounds.width * 0.45 && rect.minY < window.bounds.height * 0.32 {
+                return true
+            }
+        }
+        return false
     }
 
     private func findSettingsRow(in view: UIView, containing titles: [String], depth: Int = 0) -> CGRect? {
