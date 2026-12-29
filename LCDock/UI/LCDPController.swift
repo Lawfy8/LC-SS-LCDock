@@ -782,13 +782,13 @@ final class LCDPController: NSObject, ObservableObject {
             }
         }
         descend(hostWindow?.rootViewController)
-        return chain.reversed().first { candidate in
-            !candidate.isBeingDismissed &&
-            !candidate.isBeingPresented &&
-            candidate.view.window != nil &&
-            (candidate.presentedViewController == nil || candidate.presentedViewController?.isBeingDismissed == true) &&
-            candidate.canPresent(host)
+        for candidate in chain.reversed() {
+            if candidate.isBeingDismissed || candidate.isBeingPresented { continue }
+            if candidate.view.window == nil { continue }
+            if let presented = candidate.presentedViewController, !presented.isBeingDismissed { continue }
+            if candidate.canPresent(host) { return candidate }
         }
+        return nil
     }
 
     private func failSettingsPresentation(_ reason: String) {
