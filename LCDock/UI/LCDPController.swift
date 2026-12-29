@@ -786,7 +786,7 @@ final class LCDPController: NSObject, ObservableObject {
             if candidate.isBeingDismissed || candidate.isBeingPresented { continue }
             if candidate.view.window == nil { continue }
             if let presented = candidate.presentedViewController, !presented.isBeingDismissed { continue }
-            if candidate.canPresent(host) { return candidate }
+            return candidate
         }
         return nil
     }
