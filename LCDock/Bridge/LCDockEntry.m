@@ -2,6 +2,7 @@
 #import "../../LCOrbit/Core/LCOrbitMultitask.h"
 #import "../../LCOrbit/Core/LCOrbitHost.h"
 #import "../../LCOrbit/Core/LCOrbitStorage.h"
+#import "LCDockOrbitBridge.h"
 
 static BOOL LCDockHooksRetryScheduled = NO;
 static UIWindow *LCDockDiagnosticWindow = nil;
