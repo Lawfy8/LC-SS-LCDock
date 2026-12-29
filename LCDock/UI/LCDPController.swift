@@ -346,6 +346,15 @@ final class LCDPController: NSObject, ObservableObject {
         if expanded { expanded = false }
     }
 
+    func returnHome() {
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { [weak self] in self?.returnHome() }
+            return
+        }
+        LCDockOrbitShowHome()
+        collapse()
+    }
+
     private func latestHandle(for item: LCDPItem) -> OrbitTask? {
         if let token = item.token, !token.isEmpty, let entry = runningEntriesByToken[token] {
             return entry.handle

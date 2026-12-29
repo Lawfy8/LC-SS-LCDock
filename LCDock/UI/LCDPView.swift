@@ -196,29 +196,38 @@ struct LCDPExpandedView: View {
         ZStack {
             LCDPSurfaceBackground(appearance: settings.appearance,
                                     cornerRadius: LCDPMetrics.cornerRadius)
-            if controller.items.isEmpty {
-                Text("暂无任务")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundColor(.secondary)
-                    .padding(8)
-            } else {
             ScrollView(vertical ? Axis.Set.vertical : Axis.Set.horizontal, showsIndicators: false) {
                 if vertical {
                     VStack(spacing: LCDPMetrics.iconSpacing) {
-                        ForEach(controller.items) { item in
-                            LCDPIconButton(item: item)
+                        homeButton
+                        if controller.items.isEmpty {
+                            Text("暂无任务")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundColor(.secondary)
+                                .padding(.vertical, 6)
+                        } else {
+                            ForEach(controller.items) { item in
+                                LCDPIconButton(item: item)
+                            }
                         }
                     }
                     .padding(LCDPMetrics.contentPadding)
                 } else {
                     HStack(spacing: LCDPMetrics.iconSpacing) {
-                        ForEach(controller.items) { item in
-                            LCDPIconButton(item: item)
+                        homeButton
+                        if controller.items.isEmpty {
+                            Text("暂无任务")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundColor(.secondary)
+                                .padding(.horizontal, 4)
+                        } else {
+                            ForEach(controller.items) { item in
+                                LCDPIconButton(item: item)
+                            }
                         }
                     }
                     .padding(LCDPMetrics.contentPadding)
                 }
-            }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -227,6 +236,41 @@ struct LCDPExpandedView: View {
         .simultaneousGesture(relocationGesture)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Dock")
+    }
+
+    private var homeButton: some View {
+        Button {
+            controller.returnHome()
+        } label: {
+            VStack(spacing: 4) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(.ultraThinMaterial)
+                    if settings.homeIcon == "photo", let data = settings.homePhotoData,
+                       let image = UIImage(data: data) {
+                        Image(uiImage: image)
+                            .resizable()
+                            .aspectRatio(contentMode: .fill)
+                            .frame(width: LCDPMetrics.iconSize, height: LCDPMetrics.iconSize)
+                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    } else {
+                        Image(systemName: "house.fill")
+                            .font(.system(size: 22, weight: .semibold))
+                            .foregroundColor(.primary)
+                    }
+                }
+                .frame(width: LCDPMetrics.iconSize, height: LCDPMetrics.iconSize)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .stroke(Color.white.opacity(0.25), lineWidth: 0.6)
+                )
+                Color.clear.frame(height: 5)
+            }
+            .frame(width: LCDPMetrics.iconSize, height: LCDPMetrics.iconSize + 9)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("返回主页")
+        .accessibilityHint("最小化所有多任务窗口")
     }
 
     /// Long-press relocation is provided by the context menu's edge actions;

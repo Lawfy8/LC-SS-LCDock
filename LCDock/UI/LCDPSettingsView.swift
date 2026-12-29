@@ -69,6 +69,14 @@ struct LCDPSettingsView: View {
                         .frame(width: 228)
                     }
                     divider
+                    Toggle(isOn: $settings.breathing) {
+                        Text("星点待机呼吸")
+                            .font(.system(size: 17))
+                            .foregroundColor(.primary)
+                    }
+                    .tint(.blue)
+                    .padding(.vertical, 9)
+                    divider
                     Toggle(isOn: $settings.hideInLandscape) {
                         Text("所有横屏应用都隐藏星点")
                             .font(.system(size: 17))
