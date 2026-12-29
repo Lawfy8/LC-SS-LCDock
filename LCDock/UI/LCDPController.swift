@@ -260,6 +260,30 @@ final class LCDPController: NSObject, ObservableObject {
         runningEntriesByUUID = entriesByUUID
         runningEntriesByToken = entriesByToken
 
+        // If the multitask engine has not reported any running tasks yet, seed
+        // the recent list with installed launchable apps so the Dock still
+        // recognizes real apps and can launch them through LCOrbitMultitask.
+        if entriesByUUID.isEmpty {
+            let known = Set(loadedRecords.map { $0.uuid })
+            let hiddenForSeed = store.hiddenUUIDs()
+            for rawGuest in LCDockOrbitInstalledApps() {
+                let fields = LCDPTaskValue.stringKeyed(rawGuest)
+                guard LCDPTaskValue.bool(fields["launchable"]),
+                      !LCDPTaskValue.bool(fields["builtin"]) else { continue }
+                let uuid = LCDPTaskValue.string(fields["uuid"])
+                guard !uuid.isEmpty, !known.contains(uuid), !hiddenForSeed.contains(uuid) else { continue }
+                let title = LCDPTaskValue.string(fields["title"])
+                let name = title.isEmpty ? (LCDPTaskValue.string(fields["path"]) as NSString).lastPathComponent : title
+                store.record(uuid: uuid,
+                             bundleId: LCDPTaskValue.string(fields["bundle"]),
+                             name: name.isEmpty ? "App" : name,
+                             identity: LCDPTaskValue.string(fields["identity"]),
+                             folder: LCDPTaskValue.string(fields["folder"]),
+                             path: LCDPTaskValue.string(fields["path"]),
+                             relativePath: LCDPTaskValue.string(fields["folder"]))
+            }
+        }
+
         if let launching = launchingUUID {
             let start = launchStartedAt ?? .distantPast
             if entriesByUUID[launching] != nil || Date().timeIntervalSince(start) > launchTimeout {
@@ -721,6 +745,8 @@ final class LCDPController: NSObject, ObservableObject {
         guard !settingsPresented else { return }
         settingsPresented = true
         entryWindow?.isHidden = true
+        dockWindow?.isHidden = true
+        dismissWindow?.isHidden = true
         let root = AnyView(NavigationStack { LCDPSettingsView(onClose: { [weak self] in self?.closeSettings() }) })
         let host = UIHostingController(rootView: root)
         settingsHost = host
@@ -762,6 +788,7 @@ final class LCDPController: NSObject, ObservableObject {
     // have no LCOrbit bridge signal, so the controller intentionally does not
     // fake video/landscape behaviour for them.
     private var isSuppressed: Bool {
+        if settingsPresented { return true }
         if !settings.enabled { return true }
         if settings.hideInLandscape, let scene = activeScene, scene.interfaceOrientation.isLandscape {
             return true
