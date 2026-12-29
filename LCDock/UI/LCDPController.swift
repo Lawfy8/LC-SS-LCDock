@@ -628,13 +628,8 @@ final class LCDPController: NSObject, ObservableObject {
         // Prefer the actual visible Multitasking row as the anchor. This works
         // even when LC's SwiftUI uses a custom floating tab bar that is not a
         // UITabBarController/UITabBar, which defeated the old detector.
-        var labelRect = CGRect.null
-        let found = LCDockOrbitFindLabelRect(window, ["多任务", "Multitasking", "多工"], &labelRect)
-        let row: CGRect? = found ? labelRect : nil
-        // Keep the entry reachable even if LC's private SwiftUI hierarchy hides
-        // the Multitasking label from accessibility. When the row is found it
-        // is anchored directly underneath it.
-        let visible = true
+        // Floating gear button in the top-right of LC's main App page.
+        let visible = !settingsPresented
         if lastEntryVisible != visible {
             lastEntryVisible = visible
             entryWindow.isHidden = !visible
@@ -642,18 +637,10 @@ final class LCDPController: NSObject, ObservableObject {
         }
         guard visible else { return }
         let bounds = window.bounds
-        let width = max(200, bounds.width - 32)
-        let size = CGSize(width: width, height: 52)
-        var y: CGFloat
-        if let row {
-            // Sit directly under the Multitasking row (covering its footer),
-            // matching the native inset-grouped settings card geometry.
-            y = row.maxY + 10
-        } else {
-            let safeBottom = window.safeAreaInsets.bottom
-            y = bounds.height - safeBottom - size.height - 92
-        }
-        let frame = CGRect(x: 16, y: y, width: width, height: size.height)
+        let size = CGSize(width: 44, height: 44)
+        let safeTop = window.safeAreaInsets.top
+        let frame = CGRect(x: bounds.width - 16 - size.width,
+                           y: safeTop + 62, width: size.width, height: size.height)
         if abs(frame.minY - lastEntryFrame.minY) > 0.5 ||
             abs(frame.width - lastEntryFrame.width) > 0.5 ||
             abs(frame.height - lastEntryFrame.height) > 0.5 {

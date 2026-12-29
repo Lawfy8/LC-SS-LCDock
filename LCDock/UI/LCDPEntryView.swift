@@ -8,28 +8,22 @@ struct LCDPEntryButton: View {
         Button {
             controller.openSettings()
         } label: {
-            HStack(spacing: 10) {
-                Text("Dock 与星点")
-                    .font(.system(size: 17, weight: .medium))
-                    .foregroundColor(.primary)
-                Spacer(minLength: 4)
-                Text("已加载 · \(controller.items.count) 任务")
-                    .font(.system(size: 13))
-                    .foregroundColor(.secondary)
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundColor(Color(uiColor: .tertiaryLabel))
+            ZStack {
+                Circle()
+                    .fill(.ultraThinMaterial)
+                Circle()
+                    .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.8)
+                Image(systemName: "gearshape.fill")
+                    .font(.system(size: 19, weight: .semibold))
+                    .foregroundColor(.accentColor)
             }
-            .padding(.horizontal, 16)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(Color(uiColor: .secondarySystemGroupedBackground))
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .frame(width: 44, height: 44)
+            .shadow(color: .black.opacity(0.14), radius: 8, x: 0, y: 3)
+            .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .contentShape(Circle())
+        .accessibilityLabel("Dock 与星点设置")
         .accessibilityIdentifier("lcdock.plugin.entry")
     }
 }
